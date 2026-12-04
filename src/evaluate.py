@@ -357,7 +357,7 @@ def capture_ratio(
         negative = bool((truth_day.dropna() < 0).any())
         if observed_ratio < C.DAILY_MIN_OBSERVED_RATIO:
             rows.append({
-                "anchor_id": rt_true.index[0], "trade_date": day,
+                "anchor_id": rt_true.index[0] - 97 * C.FREQ_DELTA, "trade_date": day,
                 "observed_ratio": observed_ratio, "valid_day": False,
                 "negative_price_day": negative, "traded": False,
                 "oracle_profit_yuan": np.nan, "pred_profit_yuan": np.nan,

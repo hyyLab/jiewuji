@@ -40,8 +40,12 @@ DATA_DIR = Path("data")
 MODEL_DIR = Path("artifacts/models")
 OUTPUT_DIR = Path("artifacts/outputs")
 
-CLIP_MIN = -50.0
-CLIP_MIN_CONFIRMED = True
+# H-2：取消输出硬裁剪。CLIP_MIN / CLIP_MAX 恒为 None，CLIP_MIN_CONFIRMED 恒为 False
+# （后者仅为兼容 M5 现有读取而保留，不生效；v1.2.4 计划删除）。
+# 本模拟环境考核要求捕获极值、曲线形态不严重失真：真实 RT 最低 -100、低于 -50 的
+# 点占非空值 19%，硬裁剪会把这 19% 全部截成 -50。极值交给模型与分位数区间自行学习。
+CLIP_MIN = None
+CLIP_MIN_CONFIRMED = False
 CLIP_MAX: Optional[float] = None
 
 SEASON_MAP = {
@@ -58,7 +62,7 @@ PROXY_MIN_SAMPLES = 8
 
 TRAIN_ANCHOR_STEP_DAYS = 7
 EVAL_ANCHOR_STEP_DAYS = 31
-PURGE_LABEL_END_STEPS = 2976
+PURGE_LABEL_END_STEPS = 2880   # H-1：t(2880)=asof+2880*FREQ，末点即 label_end
 SPLIT_RATIOS = (0.70, 0.15, 0.15)
 RANDOM_STATE = 42
 LGB_PARAMS = {
@@ -92,10 +96,10 @@ HOLIDAY_FALLBACK_CALENDAR: dict[str, tuple[str, ...]] = {
 }
 HOLIDAY_FALLBACK_CALENDAR_PATH: Optional[Path] = DATA_DIR / "holiday_calendar.csv"
 
-SCHEMA_VERSION = "1.2.1"
-FEATURE_SCHEMA_VERSION = "1.2.1"
-CONFIG_VERSION = "1.2.1"
-MODEL_VERSION = "1.2.1"
+SCHEMA_VERSION = "1.2.3"            # H-1/H-2：统一升版，旧模型/旧特征一律失效
+FEATURE_SCHEMA_VERSION = "1.2.3"
+CONFIG_VERSION = "1.2.3"
+MODEL_VERSION = "1.2.3"
 
 DATETIME_COL = "datetime"
 FCST_VALID_TIME_COL = "datetime"
@@ -178,7 +182,8 @@ FEATURE_COLUMNS: tuple[str, ...] = (
 
 assert len(FEATURE_COLUMNS) == len(set(FEATURE_COLUMNS)) == 37
 assert set(CATEGORICAL_FEATURES) <= set(FEATURE_COLUMNS)
-assert CLIP_MIN_CONFIRMED or CLIP_MIN is None
+# H-2 硬钉：任何把输出裁剪改回来的手滑都会在 import 期失败。
+assert CLIP_MIN is None and CLIP_MAX is None and not CLIP_MIN_CONFIRMED
 
 
 # ---------------------------------------------------------------------------
@@ -353,7 +358,9 @@ def forecast_index(
     if horizon_steps <= 0 or horizon_steps > DEFAULT_HORIZON_STEPS:
         raise DataContractError("horizon_steps 必须落在 1..2880")
     idx = pd.date_range(
-        start=asof + 97 * FREQ_DELTA, periods=horizon_steps, freq=FREQ, tz=TZ
+        # H-1：窗口自 T 当日 00:00 起算（asof = T-1 23:45），
+        # t(h) = asof + h * FREQ，h=1..2880；末点 = T+29 23:45。
+        start=asof + FREQ_DELTA, periods=horizon_steps, freq=FREQ, tz=TZ
     )
     idx.name = "valid_time"
     return idx

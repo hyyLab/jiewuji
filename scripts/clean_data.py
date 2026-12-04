@@ -54,7 +54,7 @@ def _backup(data_dir: Path, backup_dir: Path) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="v1.2.2 配套离线数据清洗")
+    parser = argparse.ArgumentParser(description="v1.2.3 配套离线数据清洗")
     parser.add_argument("--data-dir", default=str(C.DATA_DIR), help="原始四张 CSV 所在目录")
     parser.add_argument("--out-dir", default="data_cleaned", help="清洗产物目录（默认不覆盖原表）")
     parser.add_argument("--in-place", action="store_true", help="覆盖原表；覆盖前自动备份")

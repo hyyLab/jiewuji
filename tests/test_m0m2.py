@@ -40,9 +40,13 @@ def test_forecast_index_contract():
     assert len(IDX) == 2880
     assert IDX.name == "valid_time"
     assert str(IDX.tz) == C.TZ
-    assert IDX[0] == ASOF + 97 * C.FREQ_DELTA
-    assert IDX[95] == ASOF + 192 * C.FREQ_DELTA
-    assert IDX[2879] == ASOF + 2976 * C.FREQ_DELTA
+    # H-1：t(h) = asof + h*FREQ；h=1 -> T 00:00，h=96 -> T 23:45，
+    # h=97 -> T+1 00:00，h=2880 -> T+29 23:45（30 个完整自然日）。
+    assert IDX[0] == ASOF + C.FREQ_DELTA
+    assert IDX[95] == ASOF + 96 * C.FREQ_DELTA
+    assert IDX[96] == ASOF + 97 * C.FREQ_DELTA
+    assert IDX[2879] == ASOF + C.PURGE_LABEL_END_STEPS * C.FREQ_DELTA
+    assert IDX[2879] == ASOF + 2880 * C.FREQ_DELTA
     assert IDX.is_unique and IDX.is_monotonic_increasing
     with pytest.raises(DataContractError):
         C.forecast_index(ASOF, 0)
@@ -478,7 +482,10 @@ def test_holiday_constants_and_versions():
     assert isinstance(C.HOLIDAY_FALLBACK_CALENDAR, dict)
     assert set(C.HOLIDAY_FALLBACK_CALENDAR) == {"holidays", "makeup_workdays"}
     assert C.HOLIDAY_FALLBACK_CALENDAR_PATH is not None
-    assert C.SCHEMA_VERSION == "1.2.1"
-    assert C.CONFIG_VERSION == "1.2.1"
+    # H-1/H-2：四个版本号统一升 1.2.3
+    assert C.SCHEMA_VERSION == "1.2.3"
+    assert C.FEATURE_SCHEMA_VERSION == "1.2.3"
+    assert C.CONFIG_VERSION == "1.2.3"
+    assert C.MODEL_VERSION == "1.2.3"
     assert len(C.FEATURE_COLUMNS) == 37
     assert set(C.CATEGORICAL_FEATURES) <= set(C.FEATURE_COLUMNS)

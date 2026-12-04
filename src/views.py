@@ -37,7 +37,9 @@ class BaseView:
 
     @property
     def forecast_start(self) -> pd.Timestamp:
-        return self.asof + 97 * C.FREQ_DELTA
+        # H-1：与 config.forecast_index(asof)[0] 严格一致 = asof + 1*FREQ = T 00:00。
+        # T 当日 96 点进入预测窗口（作为目标时间），但 RT/DA/actuals 仍按 <= asof 切片。
+        return self.asof + C.FREQ_DELTA
 
     def _load_all(self) -> None:
         d = self.data_dir

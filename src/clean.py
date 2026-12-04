@@ -372,7 +372,7 @@ def clean_all_tables(
         ),
         "not_done": [
             "分段插值：367 天 / 2 天长缺口直线插值会伪造价格斜坡，否决",
-            "拆模型：v1.2.2 冻结 37 列 + 单一 ModelBundle，且 B/C 正在写 M3–M6，否决",
+            "拆模型：v1.2.3 冻结 37 列 + 单一 ModelBundle，且 B/C 正在写 M3–M6，否决",
         ],
     }
 
@@ -389,15 +389,16 @@ def clean_all_tables(
         "mid_gap_segments": int(sum(len(r["mid_gap_segments"]) for r in all_reps)),
     }
     notes = [
-        "CLIP_MIN=-50 是 §1.8 M5 对最终预测分位数的输出下界，不是输入价格下界；"
-        "清洗层不做硬上下界裁剪（真实 RT min=-100、DA min=-80 是合法负价，§0.3 允许负价）。",
+        "H-2：v1.2.3 起 CLIP_MIN/CLIP_MAX 恒为 None、CLIP_MIN_CONFIRMED=False，"
+        "外推期输出不截断；本模拟环境考核要求捕获极值（真实 RT 最低 -100，低于 -50 的"
+        "点占非空值 19%），清洗层同样不做任何硬上下界裁剪，负价 DA/RT 原样保留。",
         "本层「异常值裁剪」= 孤立尖峰 ∩ 滚动稳健 z>3 置 NaN 后短段插值，"
         "不是边界 clamp；纯 |z|>3 在本数据上会误杀 12%~34% 正常点，故默认取交集。",
         "缺失分级中的 1~2 点 / ≤3h 插值在真实数据上零触发：四表所有缺口均为 "
         "192~35232 点的整段缺失，主战场是长段标记 + 孤立尖峰修复（见 docs/CLEANING.md 实测）。",
         "清洗是离线训练数据准备，允许双侧邻点短段填充；外推期特征仍由 FeatureView "
         "按 asof 物理切片隔离，>asof 的真实值不会进入模型输入。",
-        "四表逐表独立处理，不做跨表 merge：v1.2.2 §0.3 冻结列数（2/2/9/7），"
+        "四表逐表独立处理，不做跨表 merge：v1.2.3 §0.3 冻结列数（2/2/9/7），"
         "merge 会新增列破坏 SCHEMA；View 已按 datetime 索引对齐。",
         "节假日列不存在，is_holiday / is_makeup_workday 由 M3 从日期推导，清洗层不碰。",
     ]

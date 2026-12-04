@@ -119,10 +119,10 @@ def test_zscore_only_is_more_aggressive_than_intersection():
 def test_negative_price_not_clipped_to_prediction_bound():
     a = np.full(200, 100.0)
     a[30:60] = -100.0         # 真实负电价连续段，不是孤立尖峰
-    a[100] = -100.0           # 单点负价（相对邻域是尖峰，但不应被抬到 CLIP_MIN）
+    a[100] = -100.0           # 单点负价（相对邻域是尖峰，但不应被抬到任何硬下界）
     out, _ = clean_table(*_rt(a))
     assert (out[C.RT_RAW_COL].iloc[30:60] == -100.0).all()
-    assert out[C.RT_RAW_COL].min() <= -100.0    # 清洗层不做 -50 硬裁剪
+    assert out[C.RT_RAW_COL].min() <= -100.0    # H-2：清洗层不做任何输出硬裁剪
 
 
 # ---------------------------------------------------------------------------

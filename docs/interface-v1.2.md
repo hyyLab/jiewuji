@@ -1,13 +1,15 @@
-# 统一接口文档 v1.2.2（最终冻结版）
+# 统一接口文档 v1.2.3（最终冻结版）
 
 ```
-文档状态：v1.2.2 冻结。M0–M6 串行开发、模块自测、集成验收的唯一接口依据。
-底稿：v1.2.1（commit 23b79d3）；本版仅补齐 G-1 / G-2 / G-3 三处接口缺口，其余章节、签名、列名、常量、时间边界一律不动。
+文档状态：v1.2.3 冻结。M0–M6 串行开发、模块自测、集成验收的唯一接口依据。
+底稿：v1.2.2（commit 1a0b9ab 及后续 B/C 交付）；本版落实 H-1（预测窗口自 T+0 起算）、
+      H-2（取消 CLIP_MIN 硬裁剪）两处接口修正，并合并交付离线数据清洗模块（信息性，见 docs/CLEANING.md）。
 效力：未在本文件出现的签名、列名、常量、类型一律不存在；实现者不得自行补全语义。
 运行入口：python -m main
+注意：本版改了时间起点、PURGE 常量、CLIP 常量与四个版本号，B/C 必须按 §8 重写清单调整 M3–M6。
 ```
 
-## 0.0 v1.2 → v1.2.2 变更索引（F 系列 + G 系列）
+## 0.0 v1.2 → v1.2.3 变更索引（F / G / H 系列）
 
 | 编号 | 修订章节 | 代码落点 |
 |---|---|---|
@@ -33,9 +35,17 @@
 | G-2 | B | §1.7 | `src/model.py` 的 `ModelBundle.save/load` 四文件布局与 `metadata.json` 字段清单 |
 | G-3 | C | §1.9 / §2 / §4.6 | `src/evaluate.py` 新增 keyword-only 必填参数 `forecast_meta`；`main.py` 第 7/8 步累积并传入 |
 
-**版本策略（v1.2.2 明确裁决）**：本版未改变任何 SCHEMA、37 列 `FEATURE_COLUMNS`、`config.py` 常量表、时间边界或数值口径，因此 `SCHEMA_VERSION` / `FEATURE_SCHEMA_VERSION` / `CONFIG_VERSION` / `MODEL_VERSION` **四个代码常量一律保持 `1.2.1` 不变**，`src/config.py` 零改动；`ModelBundle.load()` 仍校验 `model_version == "1.2.1"`。函数签名与持久化布局的澄清由文档版本 v1.2.2 承载，不映射到配置常量；v1.2.1 阶段 B 尚未产出任何模型文件，故无旧产物兼容负担。
+**v1.2.3 补充（H-1 / H-2，两处由模拟环境考核口径触发的接口修正）**
 
-定稿人裁决（沿用 v1.2，不重开；D-6 / D-11 为本版更新）：D-1 来源集合断言、D-2 `CATEGORICAL_FEATURES`、D-3 门控显式公式、D-4 `published_at<=valid_time` 硬断言、D-5 切换点公式、**D-6 `label_index()` + `label_coverage()`（二者均不返回标签数值）**、D-7 异常类唯一定义、D-8 `fcst_history()`、D-9 forecasts 越界不 clamp、D-10 文档升版不改签名、**D-11（`G-3` 新增）`ForecastMeta` 只经 `forecast_meta` 显式参数传递，拒绝 `DataFrame.attrs`、独立注册表 / 全局变量、返回值带出、以及改 `predictions` 的 value 类型四条替代路径**。
+| 编号 | 修订章节 | 代码落点 |
+|---|---|---|
+| H-1 | §0.1 / §0.2 / §0.4 / §0.6 / §1.1 / §1.3 / §1.5 / §1.6 / §1.7 / §1.8 / §1.9 / §2 / §4.3 / §4.4 / §4.6 / §6 / §7 / §8 | `config.forecast_index` 起点 `asof+97*FREQ` → `asof+FREQ`；`views.forecast_start` 同步；`PURGE_LABEL_END_STEPS` 2976 → 2880；`label_end(a)=a+2880*FREQ`；`evaluate` 区间含 T+0 当日 96 点 |
+| H-2 | §0.6 / §1.8 / §2 / §4.3 / §4.4 / §8 | `CLIP_MIN` -50.0 → `None`；`CLIP_MIN_CONFIRMED` True → `False`（兼容保留、不生效）；`CLIP_MAX` 保持 `None`；`ForecastMeta.clip_min/clip_max` 恒 `None`、`clip_changed_count` 恒 0 |
+| H-3 | `docs/CLEANING.md`（信息性）+ `src/clean.py` / `scripts/clean_data.py` / `tests/test_clean.py` | 离线数据清洗模块随本版交付；**零新增公共签名、零改 M3–M6 文件**（DA 长段 mask_proxy 等详见 CLEANING.md） |
+
+**版本策略（v1.2.3 改判，覆盖 v1.2.2 的裁决）**：H-1 改了时间起点与 purge 常量、H-2 改了输出裁剪常量，且 37 列中所有 horizon 相关特征（`h` / `h_days` / `h_bucket` / 各类 slot 索引）的**目标时刻语义**随起点变化，故 `SCHEMA_VERSION` / `FEATURE_SCHEMA_VERSION` / `CONFIG_VERSION` / `MODEL_VERSION` **四个代码常量统一升 `1.2.3`**。`ModelBundle.load()` 校验 `model_version == "1.2.3"`，v1.2.2 及更早的模型目录一律拒绝加载（该阶段 B 尚未产出模型文件，无兼容负担）。四表 SCHEMA 的列数 / dtype / 唯一键 / 排序 / D-4 全部不变。
+
+定稿人裁决（沿用 v1.2，不重开；D-6 / D-11 / D-12 / D-13 为新增或更新）：D-1 来源集合断言、D-2 `CATEGORICAL_FEATURES`、D-3 门控显式公式、D-4 `published_at<=valid_time` 硬断言、D-5 切换点公式、**D-6 `label_index()` + `label_coverage()`（二者均不返回标签数值）**、D-7 异常类唯一定义、D-8 `fcst_history()`、D-9 forecasts 越界不 clamp、D-10 文档升版不改签名、**D-11（`G-3`）`ForecastMeta` 只经 `forecast_meta` 显式参数传递，拒绝 `DataFrame.attrs`、独立注册表 / 全局变量、返回值带出、以及改 `predictions` 的 value 类型四条替代路径**、**D-12（H-1）`t(h)=asof+h*FREQ`，T 当日 96 点进入预测窗口但训练/特征构造时 RT 真实值仍不可见（信息集 <= asof），评估按 eval truth 读取属另一信息集，不构成泄露**、**D-13（H-2）外推期 p10/p50/p90 输出不得做任何边界裁剪，极值由模型与分位数区间自行学习；训练集 winsorize 本版不引入，如需须升 v1.2.4**。
 
 ---
 
@@ -47,28 +57,33 @@
 - 禁止 naive datetime；所有接口入参必须是带 `Asia/Shanghai` 时区的 `pd.Timestamp`。
 - 时间索引唯一、严格递增；禁止静默去重、补齐、截断、reindex。
 
-**唯一公式**：
+**唯一公式（H-1 修订，v1.2.3 起）**：
 
 ```
-forecast_start = asof + 97 * FREQ
-t(h)          = asof + (96 + h) * FREQ ,  h = 1 .. 2880
+forecast_start = asof + 1 * FREQ = T 当日 00:00
+t(h)          = asof + h * FREQ ,  h = 1 .. 2880
+label_end     = t(2880) = asof + 2880 * FREQ = T+29 23:45
 ```
 
-`asof` 固定为业务锚点日 `T` 的前一自然日 `23:45`；`T` 当日 96 点全部不可见且不进入预测窗口。`T` 仅为业务名称，任何模块不得由系统时间推导 `asof`，必须由调用方显式传入。h=1 → T+1 00:00；h=96 → T+1 23:45；h=192 → T+2 23:45；h=193 → T+3 00:00；h=2880 → T+30 23:45。
+`asof` 固定为业务锚点日 `T` 的前一自然日 `23:45`，**这一条 H-1 未改**。`T` 当日 96 点**进入预测窗口**（作为预测目标时间），但 `T` 当日 RT/DA/actuals 真实值在训练与特征构造时**仍然不可见**（信息集 `<= asof`，Lag ≥ 1 天的防泄露限制不变）；预测 T 当天用的是 T−1 及更早的数据，不构成泄露。评估期读取 T 当日真实 RT 属 `eval truth` 信息集，与训练信息集分离。
 
-禁止以自然语言推导时间坐标；「预测目标日前一自然日」「origin−96 步」「预测从其后第 97 个点开始」等别名全部作废（P0-1）。
+`T` 仅为业务名称，任何模块不得由系统时间推导 `asof`，必须由调用方显式传入。h=1 → **T 00:00**；h=96 → T 23:45；h=97 → T+1 00:00；h=192 → T+1 23:45；h=193 → T+2 00:00；h=2880 → T+29 23:45。共 2880 点 = 30 个完整自然日（T+0 ~ T+29），对应本模拟环境考核口径「整体外推期间（T+0 至 T+30）」。
+
+> **H-1 口径自洽性说明（接口作者裁决）**：修正要求中「h=1 → T 00:15」与「h=2880 → T+29 23:45」「共 2880 点」三者不自洽——2880 点自 T 00:15 起算终点为 T+30 00:00。本版以**「2880 点完整覆盖 T+0 ~ T+29 三十个自然日 + 终点 T+29 23:45」**为准，取 `t(h)=asof+h*FREQ`（h=1 → T 00:00）。若确需 00:15 起点，须再升 v1.2.4 并同步重算 2880 点末点。
+
+禁止以自然语言推导时间坐标；「预测目标日前一自然日」「origin−96 步」「预测从其后第 97 个点开始」「T 当日不进入预测窗口」等别名全部作废（P0-1 / H-1）。所有模块一律调用 `config.forecast_index()`，禁止自行拼 `+97*FREQ` 或 `+2880*FREQ`。
 
 ### 0.2 信息可见性边界
 
 | 数据 | 允许读取的有效时间 | 说明 |
 |---|---|---|
-| RT / DA / actuals | `datetime <= asof` | T 日及以后全部不可见 |
-| forecasts（真实） | `forecast_start <= valid_time <= forecast_start + 191*FREQ` 且 `published_at <= asof` | 每 `valid_time` 只取已发布的最新一版 |
+| RT / DA / actuals | `datetime <= asof` | **H-1 不改**：T 日及以后在训练/特征构造时全部不可见 |
+| forecasts（真实） | `forecast_start <= valid_time <= forecast_start + 191*FREQ` 且 `published_at <= asof` | 每 `valid_time` 只取已发布的最新一版；H-1 后窗口为 `[T 00:00, T+1 23:45]` |
 | forecast proxy | 仅由 `valid_time <= asof` 的历史数据构造 | 不使用未来实际值 |
 | labels | 训练时读取目标时间真实 RT | 仅 `dataset.py` / `split.py`（限 `label_index` / `label_coverage`，G-1） |
-| eval truth | 评估时读取目标时间真实 RT | 仅 `evaluate.py` |
+| eval truth | 评估时读取目标时间真实 RT | 仅 `evaluate.py`；**H-1 后覆盖 T 当日 96 点**，见 D-12 |
 
-硬约束：① 真实 forecast 共 192 点，`h>192` 强制代理；②「有效时间在未来窗口内」不得代替发布时间可见性检查；③ `published_at <= valid_time` 为硬断言（D-4），`published_at <= asof` 是主防线，二者不互相替代；④ 禁止使用后来修订的 forecast 版本。
+硬约束：① 真实 forecast 共 192 点，`h>192` 强制代理；②「有效时间在未来窗口内」不得代替发布时间可见性检查；③ `published_at <= valid_time` 为硬断言（D-4），`published_at <= asof` 是主防线，二者不互相替代；④ 禁止使用后来修订的 forecast 版本；⑤ **（H-1 / D-12）T 当日 96 点是「预测目标」而非「可见输入」**：`FeatureView` 仍按 `<= asof` 物理切片，训练/外推特征构造不得读取 T 当日 RT/DA/actuals；评估时 `EvalTruthView.truth()` 读取同一区间的真实 RT 计算误差，两个信息集分离，不构成泄露。
 
 ### 0.3 SCHEMA（`src/config.py` 唯一定义）
 
@@ -119,6 +134,7 @@ config 只提供先验 `FORECAST_VINTAGE_POLICY ∈ {"require","auto","disable"}
 - 有 vintage：同一 `valid_time` 多版本取 `published_at <= asof` 的最新版；无可见版本 → 该时刻**整行**六列回退代理；禁止用未来发布修订版补齐。
 - **F-06 切换点公式（D-5 落地）**：`forecast_switch_time = forecast_index(asof, horizon_steps)[192]` 当且仅当 `vintage_enabled` 且 `horizon_steps > 192`；否则 `None`。切换点是**信息可用性分界**，不由「是否真的取到真实行」决定。`blend_forecasts` 内部拆 `vintage_schema`（只看列结构，允许 0 行）与 `use_real_rows`（逐行判定）；实际使用条数由 `real_steps` / `proxy_steps` 单独报。`build_proxy_bundle()` 无 vintage 分支传「无列的空 DataFrame」作为唯一合法降级哨兵（`vintage_schema=False`）。
 - 图表判定只允许读 `ForecastMeta.forecast_vintage_available`，禁止用 `switch_time is None` 反推「无 vintage」。
+- **H-1 联动**：`forecast_index(asof, 2880)[192]` 由 v1.2.2 的 `T+3 00:00` 变为 **`T+2 00:00`**；`forecasts()` 的真实值窗口由 `[T+1 00:00, T+2 23:45]` 变为 **`[T 00:00, T+1 23:45]`**。`REAL_FCST_STEPS=192`、`h>192` 强制代理、切换点公式本身、vintage 三态与降级路径全部不变。
 
 ### 0.5 索引契约
 
@@ -126,7 +142,7 @@ config 只提供先验 `FORECAST_VINTAGE_POLICY ∈ {"require","auto","disable"}
 
 **例外（P1-4）**：`TrainingSet.X / y / sample_mask / anchor_id / target_time` 统一 `RangeIndex`，时间身份由 `anchor_id` + `target_time` 承载；禁止任何 pandas 自动对齐、reindex、去重。
 
-### 0.6 `src/config.py` 单一常量表（v1.2.1 新增项以 `[新]` 标注）
+### 0.6 `src/config.py` 单一常量表（v1.2.3 变更项以 `[H]` 标注）
 
 ```python
 TZ / FREQ / FREQ_DELTA / STEPS_PER_DAY / DEFAULT_HORIZON_DAYS
@@ -135,13 +151,16 @@ FORECAST_VINTAGE_POLICY = "auto"        # F-09
 NAIVE_TIMESTAMP_POLICY  = "localize"    # [新] F-01  "localize" | "reject"
 PRECOMPUTE_WINDOWS      = (96, 672, 2688)  # [新] F-04
 DATA_DIR / MODEL_DIR / OUTPUT_DIR
-CLIP_MIN = -50.0; CLIP_MIN_CONFIRMED = True; CLIP_MAX = None
+CLIP_MIN = None              # [H] H-2：-50.0 -> None，取消输出硬裁剪
+CLIP_MIN_CONFIRMED = False   # [H] H-2：True -> False，仅为兼容 M5 现有读取保留，不生效
+CLIP_MAX = None              # 不变；H-2 后上下界恒为 None
 SEASON_MAP = {1..12 -> 0 dry / 1 normal / 2 wet}   # 12 个月齐备
 HORIZON_BUCKETS = ((1,96,1),(97,672,2),(673,1440,3),(1441,2880,4))
 LAMBDA_H_PRIOR = 0.0; DA_DRIFT_CLIP_MODE = "asof_rolling_residual"
 PROXY_MIN_SAMPLES = 8
 TRAIN_ANCHOR_STEP_DAYS = 7; EVAL_ANCHOR_STEP_DAYS = 31
-PURGE_LABEL_END_STEPS = 2976; SPLIT_RATIOS = (0.70,0.15,0.15)
+PURGE_LABEL_END_STEPS = 2880  # [H] H-1：2976 -> 2880，= t(2880) = label_end
+SPLIT_RATIOS = (0.70,0.15,0.15)
 RANDOM_STATE = 42; LGB_PARAMS = {...冻结字典...}
 BATTERY_POWER_MW=1.0; BATTERY_CAPACITY_MWH=2.0; ETA_C=ETA_D=0.95
 CHARGE_WINDOW_STEPS=8; DISCHARGE_WINDOW_STEPS=8
@@ -150,7 +169,7 @@ DAILY_MIN_OBSERVED_RATIO=0.80
 HOLIDAY_UNKNOWN = -1                                   # [新] F-13
 HOLIDAY_FALLBACK_CALENDAR = {"holidays": (), "makeup_workdays": ()}  # [新]
 HOLIDAY_FALLBACK_CALENDAR_PATH = DATA_DIR / "holiday_calendar.csv"    # [新]
-SCHEMA_VERSION / FEATURE_SCHEMA_VERSION / CONFIG_VERSION / MODEL_VERSION = "1.2.1"
+SCHEMA_VERSION / FEATURE_SCHEMA_VERSION / CONFIG_VERSION / MODEL_VERSION = "1.2.3"  # [H] H-1/H-2 统一升版
 CATEGORICAL_FEATURES = (dow, is_weekend, is_holiday, is_makeup_workday,
                         month, season, h_bucket, is_fcst_real)
 ```
@@ -158,6 +177,8 @@ CATEGORICAL_FEATURES = (dow, is_weekend, is_holiday, is_makeup_workday,
 节假日固定日历（F-13）语义：`is_holiday` / `is_makeup_workday` 值域 `{-1, 0, 1}`，`-1 = 日历未覆盖`；两者同时在 `CATEGORICAL_FEATURES`，LGB 把 `-1` 当独立类别，**不得静默当普通工作日**；不接受空字典兜底以外的编造未来年份法定节假日；权威数据由 `data/holiday_calendar.csv` 提供，缺失即填 `-1` 并在报告声明未覆盖日期数。
 
 配置项分 `prior_fixed` 与 `asof_only`（必须记录 `fit_end <= asof`）。路径解析由 `config._resolve` 统一，相对项目根目录。
+
+**H-2 约束（冻结）**：`config.py` import 期断言 `CLIP_MIN is None and CLIP_MAX is None and not CLIP_MIN_CONFIRMED`；任何把输出裁剪改回来的改动都会在 import 期失败。`ForecastMeta.clip_min / clip_max` 恒 `None`，`clip_changed_count` 恒 0。本模拟环境考核要求「捕获极值」「曲线形态不严重失真」：真实 RT 最低 −100，低于 −50 的点 8244 个、占非空值 19%，硬裁剪会把这 19% 全部截成 −50。**本版不引入训练集 winsorize**（quantile loss 对尾部天然稳健）；如需须升 v1.2.4。
 
 ### 0.7 完整 `FEATURE_COLUMNS`（唯一定义在 `src/config.py`，37 列顺序冻结）
 
@@ -180,6 +201,8 @@ FEATURE_COLUMNS = (
 
 `features.py` 只做 re-export，禁止复制第二份。任何变更必须同步升级四个版本号。
 
+**H-1 对 37 列的影响（精确）**：列名与列序**一个不变**，但所有 horizon 相关列的**目标时刻**随起点前移 96 步——`h=1` 由 `T+1 00:00` 变为 `T 00:00`，`h_days=(h-1)//96+1` 与 `HORIZON_BUCKETS` 的「第 1 天 / 第 1 桶」现在指 **T+0 当日**（公式本身不变）。`slot` 类确定性索引仍按 D-1 允许，但**查询基准必须是 `<= asof` 的历史信息集**，不得因目标日变成 T 当日就越界读 T 当日实际值（`source_max_time` 断言不变）。
+
 ---
 
 ## 1 公共类型与完整函数签名（冻结，可直接复制为 stub）
@@ -200,7 +223,7 @@ def detect_forecast_vintage(data_dir: str | Path) -> bool: ...                # 
 def forecast_index(asof: pd.Timestamp, horizon_steps: int = 2880) -> pd.DatetimeIndex: ...
 ```
 
-`forecast_index` 独家实现；返回长度 `horizon_steps`、`DatetimeIndex(name="valid_time")`、`tz=Asia/Shanghai`、唯一严格递增 15min；`idx[0] = asof + 97*FREQ`；越界抛 `DataContractError`。
+`forecast_index` 独家实现；返回长度 `horizon_steps`、`DatetimeIndex(name="valid_time")`、`tz=Asia/Shanghai`、唯一严格递增 15min；**H-1：`idx[0] = asof + 1*FREQ = T 00:00`**（v1.2.2 为 `asof+97*FREQ`）；`idx[2879] = asof + 2880*FREQ = T+29 23:45`；越界抛 `DataContractError`。`validate_asof` 仍要求「自然日 23:45」，**未改**。
 
 ### 1.2 异常 re-export
 
@@ -231,7 +254,8 @@ DataView = FeatureView   # 兼容别名，禁止重新定义第二个类
 - **构造期物理切片（P2-1）**：RT/DA/actuals 只保留 `datetime <= asof` 的副本；forecast 只保留 `published_at <= asof` 且 `forecast_start <= valid_time <= forecast_start+191*FREQ` 的版本；labels / eval truth 各自独立读原始文件，不进入本对象。
 - `_read_table` = `C.parse_table` + `C.validate_table`，错误非空即抛 `DataContractError`；所有 tz/网格/唯一性/排序/D-4 校验同源（F-01/F-03）。
 - `rt/da/actuals/fcst_history/forecasts` 的所有 `start/end` 经 `C.validate_grid`（F-02）；`end > asof` 抛 `LeakageError`，**禁止 clamp**；返回独立副本；`rt/da` → `float64 Series`；`actuals` → 8 列 `ACTUALS_COLS`；`fcst_history` → 6 列 `FCST_COLS`、`index.name="valid_time"`。
-- `forecasts()`：`index` 唯一严格递增、`columns == list(FCST_COLS)+["published_at"]`；每 `valid_time` 单版本；无可见版本的时刻**不返回该行**（由 M2 整行回退）；无 vintage 直接抛 `DataContractError`；请求越出 `[forecast_start, +191*FREQ]` 抛 `LeakageError`，不 clamp（D-9）。
+- **H-1**：`BaseView.forecast_start` 由 `asof + 97*FREQ` 改为 **`asof + 1*FREQ`**（与 `forecast_index(asof)[0]` 严格一致）。RT/DA/actuals 的物理切片仍为 `datetime <= asof`，**一条未动**；`FeatureView` 不知道数据是否被离线清洗过（见 `docs/CLEANING.md`）。
+- `forecasts()`：`index` 唯一严格递增、`columns == list(FCST_COLS)+["published_at"]`；每 `valid_time` 单版本；无可见版本的时刻**不返回该行**（由 M2 整行回退）；无 vintage 直接抛 `DataContractError`；请求越出 **`[T 00:00, T+1 23:45]`**（= `[forecast_start, +191*FREQ]`）抛 `LeakageError`，不 clamp（D-9）。
 - `asof_rolling(column, window_steps)`：`columns == ["value","valid_count","fit_end"]`，dtype `float64/int64/datetime64[ns, Asia/Shanghai]`；`index` 共 `window_steps` 行、右端点 `asof`、全部 `<= asof`；**M3 只允许消费 `.iloc[-1]`**；缓存键 `(asof, column, window_steps)`；**F-04：必须优先读 `precompute()` 缓存并返回副本**，未命中才实时计算。
 - `precompute(anchors)`：**F-04：遍历 `_INTERNAL_COLS`（rt/da/8 个 actuals）× `PRECOMPUTE_WINDOWS`** 填缓存；任一 anchor `> self.asof` 抛 `LeakageError`；返回 `None`，不暴露内部对象。
 - `_load_all` 三态与 `groupby(...).tail(1)` 禁止 `sort_values`（F-03/F-11），输入顺序由 `validate_table` 保证。
@@ -320,6 +344,7 @@ def build_proxy_bundle(view: FeatureView, horizon_steps: int = 2880) -> ProxyBun
 - `da_proxy`：`Template(h) + LAMBDA_H_PRIOR*Δ_recent`，限幅由 `<= asof` 的 DA 历史滚动残差确定（P1-1 固定先验，取消历史标签校准链）；Template 近零/为负仍可执行加性漂移。
 - `fcst_proxy`：6 列各自独立，近 8 周同 `dow`/工作日·周末/slot 均值，只用 `valid_time <= asof` 的历史 `fcst_history()`；不足回退同刻均值，仍不足 NaN。
 - **F-05 `_validate_real`**：`real` 不得为 `None`；「无列 0 行」是 `build_proxy_bundle()` 无 vintage 的唯一合法降级哨兵；否则列序必须 `== FCST_COLS + ["published_at"]`（允许 0 行），index 必须 `DatetimeIndex` / `Asia/Shanghai` / 唯一 / 严格升序，`published_at` 必须 `datetime64[ns, TZ]`，全表 `published_at <= valid_time` 且 `<= asof`，`valid_time` 落在 `[forecast_start, +191*FREQ]`；违规抛 `DataContractError` / `LeakageError`。
+- **H-1 联动（M2 零代码改动）**：`da_proxy` / `fcst_proxy` / `blend_forecasts` / `build_proxy_bundle` 全部通过 `C.forecast_index()` 取目标 idx，起点自动变为 T 00:00；`build_proxy_bundle()` 的真实段 hi 仍取 `idx[min(192, horizon_steps)-1]`，即现在的 `[T 00:00, T+1 23:45]`；`switch_time` 仍为 `idx[192]`，值由 T+3 00:00 变为 **T+2 00:00**。所有 `ProxyMeta.fit_end <= asof`、历史模板只用 `<= asof` 的约束**不变**。
 - **F-06**：`vintage_schema`（列结构，允许 0 行）决定 `switch_time`；`use_real_rows` 逐行判定。`h<=192` 且该时刻有可见真实值 → 真实；任一列缺失 → **整行六列全代理**；`h>192` 强制代理。`is_fcst_real∈{0,1}`；`fcst_age = floor((asof-published_at)/FREQ)`，代理为 `-1`；`fcst_missing_mask` 6 列，代理段全 1；M3 单列压缩口径 `mask_df.any(axis=1).astype("int8")`。
 
 ### 1.6 M3 `src/features.py`（F-13 唯一改动）
@@ -350,6 +375,7 @@ def build_features(view: FeatureView, asof: pd.Timestamp, proxies: ProxyBundle,
 - 历史特征**信息集固定于 asof**：允许按目标日历 / `slot` 确定性索引（D-1），禁止以未来目标时刻 `t` 为基准查询 RT/DA/actuals；断言 `max(source_time) <= asof`。
 - **F-13 节假日**：`chinese_calendar` 版本锁定；调休工作日优先于周末；`is_holiday` / `is_makeup_workday` 值域 `{-1,0,1}`，`-1 = 日历未覆盖`（两者同时为 `-1` 不算冲突）；不支持年份**不抛异常**，改用 `HOLIDAY_FALLBACK_CALENDAR` / `..._PATH`，把**本次 2880 行中实际命中未覆盖的目标日期**（去重升序）记入 `FeatureMeta.holiday_fallback_dates`，`holiday_calendar_coverage` 填已覆盖与 fallback 覆盖的并集边界（全未覆盖填 `None`）；`CATEGORICAL_FEATURES` 必须传给 LGB（D-2）。
 - `fcst_missing_mask` 单列 = `proxies.fcst_missing_mask_compressed`；`season` / `h_bucket` 整数编码；`h_days=(h-1)//96+1`。
+- **H-1 对 M3 的约束**：`X.index` 必须等于 `C.forecast_index(asof, horizon_steps)`（自动变为 T 00:00 起），**禁止**在 `features.py` 内硬编码 `+97*FREQ` 或任何自然语言推导的起点。`h=1..96` 现在是 T+0 当日，但所有历史特征仍须满足「信息集固定于 asof」与 `max(source_time) <= asof`（D-1 / D-12）：**T 当日 RT/DA/actuals 不得进入特征计算**。37 列列序、dtype、`FeatureMeta` 字段全部不变。
 
 ### 1.7 M4（G-1 / G-2 修订）
 
@@ -424,6 +450,7 @@ def label_coverage(self) -> tuple[pd.Timestamp, pd.Timestamp]: ...
   first, last = LabelView(data_dir).label_coverage()
   候选 asof：自然日 23:45，间隔 anchor_step_days，升序，且满足
              asof >= first  AND  asof + PURGE_LABEL_END_STEPS * FREQ <= last
+             （H-1：PURGE_LABEL_END_STEPS = 2880，末点 = T+29 23:45）
   逐个再调 label_index(asof, horizon_steps) 确认 2880 点索引覆盖（NaN 允许）
   ```
 - **明确禁止**：`split.py` 直接读 RT CSV；访问 `LabelView._df` 等私有字段；调用 `LabelView.labels()`；借 `FeatureView` 绕过（FeatureView 按 asof 物理切片，看不到未来标签）。
@@ -473,7 +500,7 @@ def label_coverage(self) -> tuple[pd.Timestamp, pd.Timestamp]: ...
   7. 用 metadata 回填 `ModelBundle` 全部字段并返回。
 - 禁止加载缺少 `metadata.json` 的旧目录；禁止从 `DataFrame.attrs`、环境变量、模块级字典读取元信息。
 
-规则不变：purge 唯一由 `make_split()` 执行，`label_end(a) = a + 2976*FREQ`，`train_label_end_max < min(eval_anchor.asof)` 与 `max(label_end(eval)) < min(test_anchor.asof)` 均严格小于；eval/test 锚点默认 ≥31 天；`split.py` 只调 `LabelView.label_index()` 与 `LabelView.label_coverage()`（D-6 / G-1）；`TrainingSet` 用 `RangeIndex` + 纯位置拼接；`QuantileLGB` 三模型 pinball、`categorical_feature=CATEGORICAL_FEATURES`、只喂 mask=True 且 y 有限的样本；`ModelBundle` 按 G-2 四文件布局原子保存 + 逐项版本校验。
+规则更新（H-1）：purge 唯一由 `make_split()` 执行，**`label_end(a) = a + 2880*FREQ`**（v1.2.2 为 `a + 2976*FREQ`，因 `t(2880)` 由 `asof+2976*FREQ` 前移为 `asof+2880*FREQ`）；`train_label_end_max < min(eval_anchor.asof)` 与 `max(label_end(eval)) < min(test_anchor.asof)` **两处严格小于不变**；`purge_days=30` 恰好等于 2880 步；eval/test 锚点默认 ≥31 天不变；`split.py` 只调 `LabelView.label_index()` 与 `LabelView.label_coverage()`（D-6 / G-1）；`TrainingSet` 用 `RangeIndex` + 纯位置拼接；`QuantileLGB` 三模型 pinball、`categorical_feature=CATEGORICAL_FEATURES`、只喂 mask=True 且 y 有限的样本；`ModelBundle` 按 G-2 四文件布局原子保存 + 逐项版本校验。
 
 ### 1.8 M5 `src/forecast.py`（签名不变）
 
@@ -496,7 +523,7 @@ def forecast(asof: pd.Timestamp, bundle: ModelBundle, data_dir: str = str(DATA_D
              horizon_steps: int = 2880) -> tuple[pd.DataFrame, ForecastMeta]: ...
 ```
 
-规则不变：起始断言 `asof > bundle.trained_label_end_max`（P2-3）；保 P50 原值的夹逼修复；clip 只改最终预测；`pred` 固定 `["p10","p50","p90"]`、无 NaN/±inf、单调；`source_max_time` 唯一来自 `FeatureResult.meta`；`forecast_switch_time` 来自 `ProxyBundle`。
+规则更新（H-1 / H-2）：起始断言 `asof > bundle.trained_label_end_max`（P2-3）；保 P50 原值的夹逼修复；**H-2：取消 clip，`pred` 即夹逼后的原值，不做任何上下界截断**，`ForecastMeta.clip_min / clip_max` 恒 `None`、`clip_changed_count` 恒 0；`pred` 固定 `["p10","p50","p90"]`、无 NaN/±inf、单调；`source_max_time` 唯一来自 `FeatureResult.meta`；`forecast_switch_time` 来自 `ProxyBundle`；**H-1**：`forecast_start = expected_index[0]` 由 T+1 00:00 变为 **T 00:00**。`forecast()` 唯一读取 `C.forecast_index()` 作为 `expected_index`，禁止硬编码 `+97*FREQ`。
 
 ### 1.9 M6（G-3 修订）
 
@@ -542,7 +569,10 @@ def plot_anchors(result: EvaluateResult, out_path: str) -> str: ...
 - **回填链路**：`EvaluateResult.forecast_meta` 直接由入参回填（不是 evaluate 重新生成）；`SplitMetrics.curves[asof].meta` 取 `forecast_meta[asof]`；`plot_anchors` 的切换点标注仍只来自该 meta 的 `forecast_switch_time`（§1.9 图表规则），不另开通道。
 - **`main.py` 配合**（§4.6）：第 7 步逐锚点 `pred, meta = forecast(asof, bundle, data_dir)` 后同时写 `predictions[asof] = pred` 与 `forecast_meta[asof] = meta`；第 8 步 `evaluate(predictions, split, data_dir, forecast_meta=forecast_meta)`，`decision_modes` 保持默认。C 侧除 F-08 一行外新增这两处累积 + 一次传参，**不改任何其他模块签名**。
 
-规则不变：SOC 电网侧方程 `SOC_{t+1}=SOC_t+η_c·E_c,grid−E_d,grid/η_d`；门控 `Spread = η_cη_d·P̄_dis − P̄_chg − C_DEG_PER_CHG_MWH > 0`；负价带符号；`oracle_same_rule` 不称理论上限；capture 分子分母同批 eligible 日；eval/test 分开报；画图只消费 `by_split[*].curves`，切换点只来自 meta，无 vintage 时标「全 horizon 使用代理」。
+规则更新（H-1 / H-2）：SOC 电网侧方程 `SOC_{t+1}=SOC_t+η_c·E_c,grid−E_d,grid/η_d`；门控 `Spread = η_cη_d·P̄_dis − P̄_chg − C_DEG_PER_CHG_MWH > 0`；负价带符号且**不得裁剪**（H-2）；`oracle_same_rule` 不称理论上限；capture 分子分母同批 eligible 日；eval/test 分开报；画图只消费 `by_split[*].curves`，切换点只来自 meta，无 vintage 时标「全 horizon 使用代理」。
+- **H-1 评估区间（对应本模拟环境考核口径）**：「整体外推期间」= **全部 2880 点，含 T+0 当日 96 点**（T 00:00 ~ T+29 23:45）。`EvalTruthView.truth()` 必须返回与 `forecast_index` 完全一致的 2880 点真值；`mae_by_horizon` / capture / 结算按此区间计算，不得丢弃 T 当日。`trade_date` 分组必须包含 T 当日且 `pd.date_range(day, periods=96)` 不越界。
+- **H-1 唯一硬编码修正点**：`evaluate.py::capture_ratio()` 内 `anchor_id = rt_true.index[0] - 97 * C.FREQ_DELTA` 必须改为 **`rt_true.index[0] - C.FREQ_DELTA`**（否则 anchor_id 偏移 96 步）。G-3 入口断言 `predictions[key].index.equals(forecast_index(key, meta.horizon_steps))` 与 `meta.forecast_start` 自动跟随，不需改文本。
+- **H-2**：`evaluate.py` / `plotting.py` 不得对 `pred` 或真值做任何 `-50` 边界截断；报错文案里的 `v1.2.2` 统一改 `v1.2.3`。
 
 ---
 
@@ -551,10 +581,10 @@ def plot_anchors(result: EvaluateResult, out_path: str) -> str: ...
 1. **M0**：构造期物理切片；`end > asof` 抛 `LeakageError`；所有请求边界过 `validate_grid`；输入顺序禁止静默排序；`FeatureView` 是唯一具体视图类；`asof_rolling` 必须读 `precompute` 缓存。
 2. **M1**：`audit_asof()` 只进训练/预测前质检；契约校验在截断前全表执行，D-4 违例进 `schema_errors`；`audit_full()` 物理位于 `scripts/`，`main.py` 亦不得导入。
 3. **M2**：所有模板 / 漂移 / 限幅参数仅由 `<= asof` 数据计算；`ProxyMeta.fit_end <= asof`；`build_proxy_bundle()` 是 M3 获取代理的唯一通道；`real` 入口断言不得绕过。
-4. **M3**：输出 `FeatureResult`；历史信息集固定 asof；37 列顺序冻结；节假日历未覆盖填 `-1`；元数据走 `FeatureMeta`。
-5. **M4**：锚点只来自 `SplitResult`；标签只经 `labels.py`；`split.py` 只取 `label_index()` / `label_coverage()` 两个非数值接口（G-1）；`RangeIndex` + 位置断言；三模型 + `ModelBundle` 按 G-2 四文件布局保存并校验。
-6. **M5**：训练边界断言；保 P50 夹逼；clip 不改标签；输出 `(pred, ForecastMeta)`。
-7. **M6**：`oracle_same_rule` 口径声明；eval/test 分开；画图只消费 `AnchorCurves`。
+4. **M3**：输出 `FeatureResult`；历史信息集固定 asof（H-1 后 T 当日仍不可见）；37 列顺序冻结；节假日历未覆盖填 `-1`；元数据走 `FeatureMeta`；禁止硬编码 `+97*FREQ`。
+5. **M4**：锚点只来自 `SplitResult`；标签只经 `labels.py`；`split.py` 只取 `label_index()` / `label_coverage()` 两个非数值接口（G-1）；`label_end(a)=a+2880*FREQ`（H-1）；`RangeIndex` + 位置断言；三模型 + `ModelBundle` 按 G-2 四文件布局保存并校验，四个版本号 `1.2.3`。
+6. **M5**：训练边界断言；保 P50 夹逼；**H-2 无 clip**（输出不截断）；输出 `(pred, ForecastMeta)`；`forecast_start = forecast_index(asof)[0] = T 00:00`。
+7. **M6**：`oracle_same_rule` 口径声明；eval/test 分开；整体区间含 T+0 当日 96 点（H-1）；画图只消费 `AnchorCurves`。
 8. 所有模块不得通过全局变量共享预测数据、标签或 View 对象；不得 import 其他模块下划线开头的内部函数。
 
 ---
@@ -620,19 +650,22 @@ def validate_schema(data_dir: str) -> list[str]: ...
 | M1 | 缺失率、重复时间、间隔异常、顺序违例、多版本计数、字段缺失、`fit_end <= asof`、D-4 进 `schema_errors` |
 | M2 | DA 代理、forecast 代理、真实/代理切换、0 行 real 切换点、整行回退、无 vintage 降级、real 入口断言、历史为空传播 |
 | M3–M6 | 同 v1.2（37 列列序、purge、SOC、保 P50 夹逼、capture 分母、多锚点图） |
-| G-1 | `label_coverage()` 端点 tz/网格/顺序正确；`make_split()` 仅凭该方法 + `label_index()` 生成的锚点满足 `asof + 2976*FREQ <= last`；读 CSV / 访问私有字段被 CI 拦截 |
+| G-1 | `label_coverage()` 端点 tz/网格/顺序正确；`make_split()` 仅凭该方法 + `label_index()` 生成的锚点满足 `asof + 2880*FREQ <= last`（H-1）；读 CSV / 访问私有字段被 CI 拦截 |
 | G-2 | 四文件齐备、`metadata.json` 字段完整、缺任一文件或版本不匹配时 `load()` 抛错、save→load 往返后 `trained_label_end_max` 可被 `forecast()` 消费、中断写入不产生半份 bundle |
 | G-3 | 缺 `forecast_meta` 时调用签名报错；key 集合不一致 / `meta.asof` 不匹配 / 预测 index 不一致均抛 `DataContractError`；`EvaluateResult.forecast_meta` 与 `curves[*].meta` 逐锚点同源 |
+| H-1 | `forecast_index(asof)[0] == asof+FREQ`（T 00:00）、`[95]==asof+96*FREQ`、`[96]==asof+97*FREQ`、`[2879]==asof+2880*FREQ`（T+29 23:45）；`ForecastMeta.forecast_start` 同步；`label_end(a)==a+2880*FREQ`；两处 purge 严格小于；`EvalTruthView.truth()` 覆盖 T 当日 96 点；整体 MAE 用满 2880 点 |
+| H-2 | `CLIP_MIN/CLIP_MAX is None`、`CLIP_MIN_CONFIRMED is False`；`ForecastMeta.clip_min/clip_max` 恒 `None`、`clip_changed_count==0`；构造 −100 的 p10/p50/p90 时输出不被抬到 −50；import 期断言不可被绕过 |
+| H-3 | `tests/test_clean.py` 12 项（DA mask_proxy、长段保留 NaN、尖峰∩稳健 z、负价不裁剪、契约 round-trip），见 `docs/CLEANING.md` |
 
 ### 4.4 发布阻断防泄漏测试（17 项，同 v1.2；另加 F-01~F-13 契约反例）
 
-原 17 项不变（越界抛错、vintage 过滤、修改未来数据特征值不变、`h>192` 无真实标记、`make_split` purge、依赖闭包、历史来源时间、D-4 硬断言、`forecast` 训练边界）。新增反例：vintage disable 不读真实 forecast；同一 `valid_time` 多版本可见性边界；单列缺失整行回退；RT 历史不足缺失传播；乱序/非网格；audit↔View 一致性；`policy=require` 缺列双抛；0 行 real 切换点；缓存命中；`validate_schema` 覆盖全部契约项。v1.2.2 另加 3 项：`forecast_meta` 缺传被 `main.py` 入口阻断；修改 `ForecastMeta.forecast_switch_time` 后图上标注同步变化（证明未走行号猜测）；删除 `metadata.json` 后 `ModelBundle.load()` 拒绝加载。
+原 17 项不变（越界抛错、vintage 过滤、修改未来数据特征值不变、`h>192` 无真实标记、`make_split` purge、依赖闭包、历史来源时间、D-4 硬断言、`forecast` 训练边界）。新增反例：vintage disable 不读真实 forecast；同一 `valid_time` 多版本可见性边界；单列缺失整行回退；RT 历史不足缺失传播；乱序/非网格；audit↔View 一致性；`policy=require` 缺列双抛；0 行 real 切换点；缓存命中；`validate_schema` 覆盖全部契约项。v1.2.2 另加 3 项：`forecast_meta` 缺传被 `main.py` 入口阻断；修改 `ForecastMeta.forecast_switch_time` 后图上标注同步变化（证明未走行号猜测）；删除 `metadata.json` 后 `ModelBundle.load()` 拒绝加载。v1.2.3 另加 4 项：把 T 当日 RT 真实值改成任意数后 `FeatureView.rt()/actuals()` 与 `build_features()` 输出逐位不变（证明 H-1 未放宽物理切片）；`forecast_index(asof)[0]` 断言为 T 00:00；`pred` 含 −100 时不触发任何裁剪；`PURGE_LABEL_END_STEPS` 与 `label_end(a)` 一致且两处 purge 严格小于仍成立。
 
 ### 4.5 `requirements.txt`
 
 锁定同一份：Python 3.11、pandas、numpy、lightgbm、scikit-learn、chinese-calendar、matplotlib、pytest。
 
-### 4.6 `main.py` 唯一编排（F-08 / G-3 两处 C 侧改动）
+### 4.6 `main.py` 唯一编排（F-08 / G-3 两处 C 侧改动；H-1/H-2 不改编排）
 
 ```
 1  读取配置、检查数据
@@ -655,11 +688,13 @@ def validate_schema(data_dir: str) -> list[str]: ...
 
 训练先于预测；预测使用已保存并重新加载的 `ModelBundle`；评估只消费预测结果、`forecast_meta` 与 `EvalTruthView`；`main.py` 不实现特征、代理、模型或结算逻辑，不直接读 CSV，不导入 `audit_full`，不缓存 `ForecastMeta` 到模块级全局字典。`forecast_meta` 的 key 集合由 `evaluate()` 在入口按 §1.9 G-3 断言，不在 `main.py` 内另行补默认值。
 
+**H-1/H-2 对编排的影响**：编排**一行不改**。`forecast()` 返回的 `ForecastMeta.forecast_start` 自动变为 T 00:00，report.json 里 `forecast_start`、`real_forecast_steps`、`forecast_switch_time` 随之更新；`evaluate()` 的整体区间自动含 T 当日 96 点。**可选前置**：若使用清洗后的数据，把 `--data-dir` 指向 `data_cleaned/`（§4.6 已有该参数），`python -m scripts.clean_data --data-dir data --out-dir data_cleaned` 与 `python -m main` 是两个独立命令，A 不改 `main.py`。
+
 ---
 
 ## 5 冻结规则
 
-v1.2.2 冻结后：不允许私自增删参数、改变返回类型、改变列名或列序、改变时间边界、绕过 M0 / 标签隔离 / purge、改变储能结算口径、通过模块内部 import 绕开公开接口。
+v1.2.3 冻结后：不允许私自增删参数、改变返回类型、改变列名或列序、改变时间边界、绕过 M0 / 标签隔离 / purge、改变储能结算口径、重新引入输出硬裁剪、通过模块内部 import 绕开公开接口。
 
 确需修改：① 提出变更项；② 说明受影响模块；③ 升级文档版本；④ 更新共享 fixture 与契约测试；⑤ 三位实现者确认后合并。
 
@@ -667,11 +702,11 @@ v1.2.2 冻结后：不允许私自增删参数、改变返回类型、改变列�
 
 ---
 
-## 6 实现者 A 开工确认清单（v1.2.2 全部落实声明）
+## 6 实现者 A 开工确认清单（v1.2.3 全部落实声明）
 
 | # | 放行条件 | 落实位置 | 状态 |
 |---|---|---|---|
-| 1 | P0-1 删时间别名，唯一公式 `asof + 97*FREQ` | §0.1 | 已落实 |
+| 1 | P0-1 删时间别名，唯一公式 `t(h)=asof+h*FREQ`（H-1 更新） | §0.1 | 已落实 |
 | 2 | P0-3 补全全部签名 + 37 列 + `forecast_index` 独家归 config | §1.1–1.9 / §0.7 | 已落实 |
 | 3 | P0-4 `ProxyBundle.asof` + `FeatureMeta`/`FeatureResult` | §1.5 / §1.6 | 已落实 |
 | 4 | P0-2 forecast 复合唯一 + 列名映射 | §0.3 | 已落实 |
@@ -682,10 +717,13 @@ v1.2.2 冻结后：不允许私自增删参数、改变返回类型、改变列�
 | 9 | G-1 `LabelView.label_coverage()` | §1.7 / §3 / D-6 | 已裁决，A 零改动，B 在 `labels.py` / `split.py` 实现 |
 | 10 | G-2 `ModelBundle` 四文件布局与 `metadata.json` | §1.7 | 已裁决，A 零改动，B 在 `model.py` 实现 |
 | 11 | G-3 `evaluate(..., *, forecast_meta)` + `main.py` 累积传参 | §1.9 / §4.6 / D-11 | 已裁决，A 零改动，C 在 `evaluate.py` / `main.py` 实现 |
+| 12 | H-1 `t(h)=asof+h*FREQ`、`forecast_index()[0]=asof+FREQ`、`PURGE_LABEL_END_STEPS=2880`、四个版本号 `1.2.3` | §0.1 / §0.6 / §1.1 / §1.3 / §1.7 / §8 | A 已落实（`config.py` / `views.py` / `test_m0m2.py`），B/C 按 §8 重写 |
+| 13 | H-2 `CLIP_MIN=None` / `CLIP_MIN_CONFIRMED=False` / `CLIP_MAX=None` + import 期断言 | §0.6 / §1.8 / §8 | A 已落实（`config.py`）；M5 现有代码零改动即生效 |
+| 14 | H-3 离线清洗模块（DA 长段 mask_proxy / 尖峰∩稳健 z / 长段保留 NaN） | `docs/CLEANING.md` / §8 | A 已落实，零新增公共签名，M0–M2 回归 40 passed |
 
-A 另确认：`ACTUALS_COLS` 8 列、`FCST_COLS` 6 列；历史可见最晚 = `asof`；`forecast_index()[0] = asof+97*FREQ`；无 vintage 不猜测发布时间；节假日常量由 A 在 `config.py` 提供，B 只消费不写入。
+A 另确认：`ACTUALS_COLS` 8 列、`FCST_COLS` 6 列；历史可见最晚 = `asof`；**`forecast_index()[0] = asof+FREQ = T 00:00`（H-1）**；`label_end(a)=a+2880*FREQ`；无 vintage 不猜测发布时间；节假日常量由 A 在 `config.py` 提供，B 只消费不写入；`CLIP_MIN/CLIP_MAX` 恒 `None`，外推期输出不截断（H-2）。
 
-**声明：全部放行条件落实，A 的 M0–M2 可集成，无需向 B/C 询问任何语义。**
+**声明：A 的 M0–M2 与清洗模块已按 v1.2.3 落实，可集成；B/C 需按 §8 完成 M3–M6 的重写后全链路才成立。**
 
 ---
 
@@ -696,6 +734,76 @@ A 另确认：`ACTUALS_COLS` 8 列、`FCST_COLS` 6 列；历史可见最晚 = `a
 | 一 | A（M0+M1+M2） | `src/config.py`、`views.py`、`audit.py`、`proxies.py`、`scripts/audit_full.py`、`tests/fixtures.py`、`tests/test_m0m2.py`、`docs/interface-v1.2.md` | B/C 拿到 config + View + `ProxyBundle` 完整签名即可并行编码 |
 | 二 | B（M3+M4） | `features.py`、`labels.py`、`split.py`、`dataset.py`、`model.py` | C 拿到 `ModelBundle` / `FEATURE_COLUMNS` / `train()` |
 | 三 | C（M5+M6+入口） | `eval_truth.py`、`forecast.py`、`evaluate.py`、`plotting.py`、`main.py` | 集成 |
-| 四 | 三方 | `python -m main` 全链路 + 17 项防泄漏测试 + F-01~F-13 / G-1~G-3 契约反例全绿 | 交付 |
+| 四 | 三方 | `python -m main` 全链路 + 17 项防泄漏测试 + F-01~F-13 / G-1~G-3 / H-1~H-3 契约反例全绿 | 交付 |
 
-硬规则：任何模块不得以临时修改其他模块签名的方式解决集成问题；A 不得修改 `features.py`/`dataset.py`/`model.py`/`forecast.py`/`evaluate.py`；B 不得修改 `views.py`/`proxies.py`/`forecast.py`/`evaluate.py`/`eval_truth.py`/`config.py`；C 不得修改 A、B 的任何文件，仅按 §4.6 在 `main.py` 落 F-08 一行与 G-3 的 `forecast_meta` 累积/传参。**v1.2.2 的三处缺口全部由 B / C 在其自有文件内实现，A 的 `src/config.py` 及其余 A 侧文件零改动、四个版本号保持 `1.2.1`。**
+硬规则：任何模块不得以临时修改其他模块签名的方式解决集成问题；A 不得修改 `features.py`/`dataset.py`/`model.py`/`forecast.py`/`evaluate.py`；B 不得修改 `views.py`/`proxies.py`/`forecast.py`/`evaluate.py`/`eval_truth.py`/`config.py`；C 不得修改 A、B 的任何文件，仅按 §4.6 在 `main.py` 落 F-08 一行与 G-3 的 `forecast_meta` 累积/传参。**v1.2.3 起该硬规则不变：H-1/H-2 的代码改动全部落在 A 的 `src/config.py` / `src/views.py` / `tests/test_m0m2.py`，A 未改任何 B/C 文件；B/C 必须按 §8 在各自文件内重写，不得以「等 A 改」为由停工。**
+
+
+---
+
+## 8 v1.2.3 影响面与 B/C 重写清单（H-1 / H-2）
+
+> 本节是 v1.2.3 的**可执行改动清单**。B（M3+M4）与 C（M5+M6）按 v1.2.2 写的代码必须按下表调整；A 已完成自己的部分并推送，不会等待。
+
+### 8.1 时间公式与常量：逐项对照
+
+| 量 | v1.2.2 | **v1.2.3** | 影响 |
+|---|---|---|---|
+| `t(h)` | `asof + (96+h)*FREQ` | **`asof + h*FREQ`** | §0.1 唯一公式 |
+| `forecast_start` / `idx[0]` | `asof+97*FREQ` = T+1 00:00 | **`asof+FREQ` = T 00:00** | `config.forecast_index`、`views.forecast_start` |
+| `h=96` | T+1 23:45 | **T 23:45** | `HORIZON_BUCKETS` 第 1 桶现在 = T+0 当日 |
+| `h=97` | T+2 00:00 | **T+1 00:00** | — |
+| `h=192` | T+2 23:45 | **T+1 23:45** | 真实 forecast 末点 |
+| `idx[192]` 切换点 | T+3 00:00 | **T+2 00:00** | `ForecastMeta.forecast_switch_time` |
+| `t(2880)` / `label_end` | `asof+2976*FREQ` = T+30 23:45 | **`asof+2880*FREQ` = T+29 23:45** | purge、锚点、评估末点 |
+| 真实 forecast 窗口 | `[T+1 00:00, T+2 23:45]` | **`[T 00:00, T+1 23:45]`** | `views.forecasts()`、`proxies._validate_real` |
+| `PURGE_LABEL_END_STEPS` | `2976` | **`2880`** | `config.py`；`make_split()` 候选锚点条件 |
+| `CLIP_MIN` | `-50.0` | **`None`** | 外推期输出不截断 |
+| `CLIP_MIN_CONFIRMED` | `True` | **`False`**（兼容保留、不生效） | M5 现有分支读到 False → `clip_min=None` |
+| `CLIP_MAX` | `None` | `None`（不变） | — |
+| 四个版本号 | `1.2.1` | **`1.2.3`** | `ModelBundle.load()` 拒绝旧模型 |
+| `DEFAULT_HORIZON_STEPS` / `REAL_FCST_STEPS` / `HORIZON_BUCKETS` / `EVAL_ANCHOR_STEP_DAYS` / `SPLIT_RATIOS` | 不变 | 不变 | — |
+| `validate_asof`（自然日 23:45） | 不变 | 不变 | asof 定义未动 |
+
+### 8.2 A 已完成（commit 已推送，B/C 不用管）
+
+| 文件 | 改动 |
+|---|---|
+| `src/config.py` | `forecast_index` 起点 `+FREQ`；`PURGE_LABEL_END_STEPS=2880`；`CLIP_MIN=None` / `CLIP_MIN_CONFIRMED=False` / `CLIP_MAX=None`；四个版本号 `1.2.3`；import 期断言钉死无裁剪 |
+| `src/views.py` | `forecast_start` = `asof + C.FREQ_DELTA`；物理切片 `<= asof` 不变 |
+| `tests/test_m0m2.py` | `forecast_index` 起点 / 末点断言更新（h=1/96/97/2880） |
+| `src/clean.py` / `scripts/clean_data.py` / `tests/test_clean.py` / `docs/CLEANING.md` | 离线清洗模块（H-3），零新增公共签名 |
+| `docs/interface-v1.2.md` | 本文件升 v1.2.3 |
+
+`src/audit.py` / `src/proxies.py` / `scripts/audit_full.py` / `tests/fixtures.py` **一行未改**（它们全部通过 `C.forecast_index()` / 常量取值，自动跟随）。
+
+### 8.3 B（M3+M4）必须改
+
+| 文件 | 改动点 | 不改的部分 |
+|---|---|---|
+| `src/features.py` | **禁止硬编码 `+97*FREQ`**；一律调 `C.forecast_index()` 取目标 index。`h` / `h_days` / `h_bucket` / slot 公式本身不变，只是 h=1 现在指 T 00:00。**所有历史特征仍须满足 `max(source_time) <= asof`**，T 当日 RT/DA/actuals 不得进入特征计算（D-12） | 37 列列序、dtype、`FeatureMeta` 字段、`build_features()` 签名 |
+| `src/labels.py` | `label_index(asof, horizon_steps)` 必须返回 `C.forecast_index(asof, horizon_steps)`（自动跟随）；`label_coverage()` 不变 | `LabelView` 三个方法签名、D-6 |
+| `src/split.py` | **`label_end(a) = a + C.PURGE_LABEL_END_STEPS * FREQ`（= 2880，原 2976）**；候选锚点条件 `asof + C.PURGE_LABEL_END_STEPS*FREQ <= last`；`purge_days=30` 与 2880 步一致；两处 `train_label_end_max < min(eval_anchor.asof)` / `max(label_end(eval)) < min(test_anchor.asof)` **严格小于不变** | `make_split()` 签名、`SplitResult` 字段、purge 唯一执行主体 |
+| `src/dataset.py` | 无公式变化；`RangeIndex` + 纯位置拼接不变 | 全部 |
+| `src/model.py` | `metadata.json` 四个版本号写 `config.*_VERSION`（现为 `1.2.3`）；`load()` 校验 `model_version == config.MODEL_VERSION`；旧目录一律拒绝 | G-2 四文件布局、`CATEGORICAL_FEATURES` 传给 LGB、`train()` 签名 |
+
+### 8.4 C（M5+M6）必须改
+
+| 文件 | 改动点 | 不改的部分 |
+|---|---|---|
+| `src/forecast.py` | `expected_index = C.forecast_index(...)` 自动跟随（`forecast_start` 变 T 00:00）；**H-2 现有代码零改动即生效**（`CLIP_MIN_CONFIRMED=False` → `clip_min=None` → 不裁剪、`clip_changed_count=0`）；可删除 `CLIP_MIN_CONFIRMED` 分支（v1.2.4 计划删常量）；**不得重新引入任何输出截断** | `forecast()` / `predict_quantiles()` 签名、`ForecastMeta` 字段、保 P50 夹逼、训练边界断言 |
+| `src/eval_truth.py` | `truth()` 返回与 `forecast_index` 完全一致的 2880 点，**现含 T 当日 96 点**；评估期读 T 当日真实 RT 合法（D-12） | 签名 |
+| `src/evaluate.py` | **① `capture_ratio()` 内 `anchor_id = rt_true.index[0] - 97 * C.FREQ_DELTA` → `rt_true.index[0] - C.FREQ_DELTA`**（唯一硬编码旧起点，不改会偏移 96 步）；② 报错文案 `v1.2.2` → `v1.2.3`；③ 整体 MAE / capture 用满 2880 点、含 T+0 当日；④ `trade_date` 分组必须包含 T 当日且 96 点不越界；⑤ 不得对 `pred` 或真值做 `-50` 裁剪 | G-3 keyword-only `forecast_meta`、入口断言、`evaluate()` 签名、SOC/门控/capture 口径 |
+| `src/plotting.py` | `curve.meta.forecast_start` 自动跟随；切换点标注仍只来自 meta | 签名、消费 `by_split[*].curves` |
+| `main.py` | **编排一行不改**；F-08 一行、G-3 累积与传参不变；`report.json` 的 `forecast_start` 自动变 T 00:00 | `run()` / `--asof` / `--data-dir` |
+| `tests/test_m5m6.py` | 按新起点更新 `forecast_index` 相关断言；`clip_min=C.CLIP_MIN` 现为 `None`，若有断言裁剪行为必须改 | 其余 |
+
+> **顺带提醒（与 H-1/H-2 无关的既有缺陷）**：`src/evaluate.py::_evaluate_split()` 内的 `_weighted()` 引用了 `cal_all` 中不存在的列 `_n`，导致 `tests/test_m5m6.py::test_evaluate_keeps_eval_and_test_separate` 抛 `KeyError: '_n'`。该失败在 **v1.2.2 基线（commit b0f7eae）同样复现**，不是 v1.2.3 引入的。C 重写 M6 时请一并修复，否则全链路 `python -m main` 会在聚合 `by_split` 阶段阻断。A 侧 40 项测试全绿，全仓库 51 passed / 1 failed（仅此一项）。
+
+### 8.5 H-3 清洗模块对 B/C 的影响：**无**
+
+`src/clean.py` 不被任何预测模块 import、不进 §3 依赖表、不写入 `config.py`；清洗产物是普通 CSV，通过 `--data-dir` 接入（`main.py` 已有该参数）。**B/C 不需要 import 清洗模块、不需要改任何签名、不需要重跑清洗**。DA 长段 mask_proxy 的三个裁决与全部阈值见 `docs/CLEANING.md`，一个都没变。
+
+### 8.6 一句口径（写进代码注释也行）
+
+> H-1 变的是**预测覆盖范围**（T+0 当日 96 点成为预测目标），不是**信息可见性**（训练/特征仍 `<= asof`）；H-2 变的是**输出不截断**（极值交给模型），不是**输入不清洗**（清洗层仍做统计异常点剔除）。本模拟环境考核要求「整体外推期间（T+0 至 T+30）的 MAE」「捕获极值」「曲线形态不严重失真」，两条修正直接对齐该口径。

@@ -352,7 +352,9 @@ def capture_ratio(
     for day in days:
         day_idx = pd.date_range(day, periods=C.STEPS_PER_DAY, freq=C.FREQ, tz=C.TZ)
         day_idx.name = "valid_time"
-        truth_day = rt_true.reindex(day_idx)
+        if not day_idx.isin(rt_true.index).all():
+            raise C.DataContractError("真值缺少交易日的时间索引；不得静默补齐")
+        truth_day = rt_true.loc[day_idx]
         observed_ratio = float(truth_day.notna().mean())
         negative = bool((truth_day.dropna() < 0).any())
         if observed_ratio < C.DAILY_MIN_OBSERVED_RATIO:
@@ -525,6 +527,8 @@ def _evaluate_split(
         if pred.isna().any().any() or not np.isfinite(pred.to_numpy()).all():
             raise C.DataContractError(f"{asof} 的预测含 NaN 或 ±inf")
         meta = _get_forecast_meta(pred, asof)
+        if meta.forecast_start != expected[0] or meta.horizon_steps != len(expected):
+            raise C.DataContractError(f"{asof} 的 ForecastMeta 时间范围与预测不一致")
         truth = truth_view.truth(asof)
         if not truth.index.equals(pred.index):
             raise C.DataContractError(f"{asof} 的预测与真值 index 不一致")

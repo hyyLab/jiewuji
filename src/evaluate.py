@@ -204,7 +204,9 @@ def _prediction_day(
         raise C.DataContractError("pred.index 必须为 Asia/Shanghai valid_time")
     day_idx = pd.date_range(trade_date, periods=C.STEPS_PER_DAY, freq=C.FREQ, tz=C.TZ)
     day_idx.name = "valid_time"
-    out = pred.reindex(day_idx)
+    if not day_idx.isin(pred.index).all():
+        raise C.DataContractError("预测缺少交易日的完整 96 点")
+    out = pred.loc[day_idx]
     return out.astype("float64")
 
 
@@ -256,11 +258,11 @@ def select_oracle_windows(
 ) -> tuple[list[pd.Timestamp], list[pd.Timestamp], bool]:
     trade_date = _validate_trade_date(trade_date)
     day = _daily_prices(_validate_price_series(rt_true), trade_date)
-    if day.isna().any():
-        return [], [], False
     best_profit = 0.0
     best_pair: tuple[list[pd.Timestamp], list[pd.Timestamp]] | None = None
     for charge, discharge in _candidate_windows(day.index):
+        if day.loc[charge + discharge].isna().any():
+            continue
         result = settle_daily_trade(day, charge, discharge)
         if result.profit_yuan > best_profit:
             best_profit = result.profit_yuan
@@ -365,6 +367,9 @@ def capture_ratio(
             pc, pd_, pred_trade = select_p50_windows(pred, day)
         else:
             pc, pd_, pred_trade = select_quantile_windows(pred, day)
+        if pred_trade and truth_day.loc[pc + pd_].isna().any():
+            # 不用评估真值改选策略窗口；被选窗口缺真值则该日按未成交处理。
+            pred_trade = False
         pred_result = (
             settle_daily_trade(truth_day, pc, pd_) if pred_trade
             else settle_daily_trade(truth_day, [], [])
@@ -474,6 +479,7 @@ def _bucket_rows(
                     "coverage": float(coverage[sel].mean()) if sel.any() else np.nan,
                     "width": float((pred["p90"] - pred["p10"]).to_numpy()[sel].mean()) if sel.any() else np.nan,
                     "crossing_rate": float(crossing[sel].mean()) if sel.any() else np.nan,
+                    "_n": int(sel.sum()),
                     "season": sea,
                 })
     return (
@@ -566,11 +572,19 @@ def _evaluate_split(
         columns=["quantile", "bucket", "coverage", "width", "crossing_rate", "season"]
     )
     if len(cal_all):
-        cal_all = (
-            cal_all.groupby(["quantile", "bucket", "season"], as_index=False)
-            .agg(coverage=("coverage", "mean"), width=("width", "mean"),
-                 crossing_rate=("crossing_rate", "mean"))
-        )
+        def _weighted(group: pd.DataFrame, col: str) -> float:
+            usable = group.loc[(group["_n"] > 0) & group[col].notna()]
+            if usable.empty:
+                return float("nan")
+            return float(np.average(usable[col], weights=usable["_n"]))
+        grouped = cal_all.groupby(["quantile", "bucket", "season"], sort=True)
+        cal_all = pd.DataFrame([
+            {"quantile": key[0], "bucket": key[1], "season": key[2],
+             "coverage": _weighted(group, "coverage"),
+             "width": _weighted(group, "width"),
+             "crossing_rate": _weighted(group, "crossing_rate")}
+            for key, group in grouped
+        ], columns=["quantile", "bucket", "coverage", "width", "crossing_rate", "season"])
     cap_p50 = aggregate_capture(p50_caps)
     cap_q = aggregate_capture(quant_caps)
     delta = (

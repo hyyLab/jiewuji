@@ -10,7 +10,6 @@ import pandas as pd
 
 from src import config as C
 from src.audit import audit_asof
-from src.dataset import build_training_set
 from src.evaluate import evaluate
 from src.forecast import forecast
 from src.model import ModelBundle, train

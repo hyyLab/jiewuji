@@ -1,0 +1,8 @@
+# Python 3.11（见 docs/interface-v1.2.md §4.5）
+lightgbm==4.7.0
+chinesecalendar==1.12.1
+pandas==2.2.3
+numpy==2.3.5
+scikit-learn==1.8.0
+matplotlib==3.10.8
+pytest==9.0.2

@@ -50,16 +50,24 @@ def _validate_X(X: pd.DataFrame, feature_columns: tuple[str, ...]) -> None:
         raise ModelContractError("X.index 必须唯一")
 
 
+# D-13：固定的未知类别编码。所有分类列的合法类别均远小于该值；
+# 不得按当前批次的最大类别动态计算，否则 train/predict 会发生类别漂移。
+HOLIDAY_UNKNOWN_CODE = 127
+
+
 def _model_matrix(X: pd.DataFrame) -> pd.DataFrame:
-    """将契约中的 -1 未知类别映射为非负独立编码，避免 LightGBM 把负类别当缺失。"""
+    """将契约中的 -1 未知类别映射为全局固定的非负独立编码。"""
     frame = X.copy()
     for col in C.CATEGORICAL_FEATURES:
         if col not in frame.columns:
             continue
         values = pd.to_numeric(frame[col], errors="raise")
-        nonnegative = values[values >= 0].dropna()
-        sentinel = int(nonnegative.max()) + 1 if len(nonnegative) else 0
-        frame.loc[values < 0, col] = sentinel
+        invalid_negative = values.lt(C.HOLIDAY_UNKNOWN) & values.notna()
+        if invalid_negative.any():
+            raise ModelContractError(
+                f"{col} 含有契约外负类别: {sorted(values[invalid_negative].unique().tolist())}"
+            )
+        frame[col] = values.mask(values.eq(C.HOLIDAY_UNKNOWN), HOLIDAY_UNKNOWN_CODE)
     return frame
 
 

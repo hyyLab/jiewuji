@@ -223,16 +223,29 @@ def select_p50_windows(
     day = _prediction_day(pred, trade_date)
     if not np.isfinite(day[["p50"]].to_numpy()).all():
         return [], [], False
-    best = None
-    for charge, discharge in _candidate_windows(day.index):
-        p_chg = float(day.loc[charge, "p50"].mean())
-        p_dis = float(day.loc[discharge, "p50"].mean())
-        spread = _spread(p_dis, p_chg)
-        if best is None or spread > best[0]:
-            best = (spread, charge, discharge)
-    if best is None or best[0] <= 0:
+
+    n_c, n_d = C.CHARGE_WINDOW_STEPS, C.DISCHARGE_WINDOW_STEPS
+    values = day["p50"].to_numpy(dtype="float64", copy=False)
+    charge_means = np.lib.stride_tricks.sliding_window_view(values, n_c).mean(axis=1)
+    discharge_means = np.lib.stride_tricks.sliding_window_view(values, n_d).mean(axis=1)
+    c_starts = np.arange(len(charge_means))
+    d_starts = np.arange(len(discharge_means))
+    valid = d_starts[None, :] >= c_starts[:, None] + n_c
+    scores = (
+        C.ETA_C * C.ETA_D * discharge_means[None, :]
+        - charge_means[:, None]
+        - C.C_DEG_PER_CHG_MWH
+    )
+    scores[~valid] = -np.inf
+    best_flat = int(np.argmax(scores))
+    if float(scores.flat[best_flat]) <= 0.0:
         return [], [], False
-    return best[1], best[2], True
+    c0, d0 = np.unravel_index(best_flat, scores.shape)
+    return (
+        list(day.index[c0:c0 + n_c]),
+        list(day.index[d0:d0 + n_d]),
+        True,
+    )
 
 
 def select_quantile_windows(
@@ -242,21 +255,36 @@ def select_quantile_windows(
     day = _prediction_day(pred, trade_date)
     if not np.isfinite(day[["p10", "p90"]].to_numpy()).all():
         return [], [], False
-    best = None
-    for charge, discharge in _candidate_windows(day.index):
-        # 选窗：放电 P90 最大，充电 P10 最小；联合目标最大化。
-        p_chg_select = float(day.loc[charge, "p10"].mean())
-        p_dis_select = float(day.loc[discharge, "p90"].mean())
-        score = p_dis_select - p_chg_select
-        if best is None or score > best[0]:
-            best = (score, charge, discharge)
-    if best is None:
-        return [], [], False
-    charge, discharge = best[1], best[2]
+
+    n_c, n_d = C.CHARGE_WINDOW_STEPS, C.DISCHARGE_WINDOW_STEPS
+    p10 = day["p10"].to_numpy(dtype="float64", copy=False)
+    p90 = day["p90"].to_numpy(dtype="float64", copy=False)
+    p10_means = np.lib.stride_tricks.sliding_window_view(p10, n_c).mean(axis=1)
+    p90_means = np.lib.stride_tricks.sliding_window_view(p90, n_d).mean(axis=1)
+    c_starts = np.arange(len(p10_means))
+    d_starts = np.arange(len(p90_means))
+    valid = d_starts[None, :] >= c_starts[:, None] + n_c
+
+    # 选窗：放电 P90 最大，充电 P10 最小；联合目标最大化。
+    scores = p90_means[None, :] - p10_means[:, None]
+    scores[~valid] = -np.inf
+    best_flat = int(np.argmax(scores))
+    c0, d0 = np.unravel_index(best_flat, scores.shape)
+
     # 门控采用保守分位数，不与选窗分位数混淆。
-    p_dis_gate = float(day.loc[discharge, "p10"].mean())
-    p_chg_gate = float(day.loc[charge, "p90"].mean())
-    return (charge, discharge, True) if _spread(p_dis_gate, p_chg_gate) > 0 else ([], [], False)
+    p_dis_gate = float(
+        np.lib.stride_tricks.sliding_window_view(p10, n_d)[d0].mean()
+    )
+    p_chg_gate = float(
+        np.lib.stride_tricks.sliding_window_view(p90, n_c)[c0].mean()
+    )
+    if _spread(p_dis_gate, p_chg_gate) <= 0:
+        return [], [], False
+    return (
+        list(day.index[c0:c0 + n_c]),
+        list(day.index[d0:d0 + n_d]),
+        True,
+    )
 
 
 def _oracle_window_energy_coefficients() -> tuple[np.ndarray, np.ndarray, float]:

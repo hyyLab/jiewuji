@@ -1,4 +1,4 @@
-"""M6: 统一储能结算、capture 指标与 eval/test 分拆评估。"""
+"""M6 v1.2.3: 统一储能结算、capture 指标与 eval/test 分拆评估。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -359,7 +359,7 @@ def capture_ratio(
         negative = bool((truth_day.dropna() < 0).any())
         if observed_ratio < C.DAILY_MIN_OBSERVED_RATIO:
             rows.append({
-                "anchor_id": rt_true.index[0] - 97 * C.FREQ_DELTA, "trade_date": day,
+                "anchor_id": rt_true.index[0] - C.FREQ_DELTA, "trade_date": day,
                 "observed_ratio": observed_ratio, "valid_day": False,
                 "negative_price_day": negative, "traded": False,
                 "oracle_profit_yuan": np.nan, "pred_profit_yuan": np.nan,
@@ -383,7 +383,7 @@ def capture_ratio(
             else settle_daily_trade(truth_day, [], [])
         )
         rows.append({
-            "anchor_id": rt_true.index[0],
+            "anchor_id": rt_true.index[0] - C.FREQ_DELTA,
             "trade_date": day,
             "observed_ratio": observed_ratio,
             "valid_day": True,
@@ -485,7 +485,7 @@ def _bucket_rows(
             "bucket", "mae", "observed_points", "missing_points", "total_points", "valid_ratio"
         ]),
         pd.DataFrame(cal_rows, columns=[
-            "quantile", "bucket", "coverage", "width", "crossing_rate", "season"
+            "quantile", "bucket", "coverage", "width", "crossing_rate", "_n", "season"
         ]),
     )
 
@@ -515,7 +515,7 @@ def _evaluate_split(
         meta = forecast_meta[asof]
         expected = C.forecast_index(asof, meta.horizon_steps)
         if list(pred.columns) != ["p10", "p50", "p90"] or not pred.index.equals(expected):
-            raise C.DataContractError(f"{asof} 的预测列/index 不符合 v1.2.2")
+            raise C.DataContractError(f"{asof} 的预测列/index 不符合 v1.2.3")
         if pred.isna().any().any() or not np.isfinite(pred.to_numpy()).all():
             raise C.DataContractError(f"{asof} 的预测含 NaN 或 ±inf")
         truth = truth_view.truth(asof, meta.horizon_steps)
@@ -620,7 +620,7 @@ def evaluate(
 ) -> EvaluateResult:
     """只评估传入预测与其显式 ForecastMeta；不生成预测或训练。"""
     if set(decision_modes) != {"p50", "quantile"}:
-        raise C.DataContractError("v1.2.2 要求同时评估 p50 与 quantile 两种策略")
+        raise C.DataContractError("v1.2.3 要求同时评估 p50 与 quantile 两种策略")
 
     expected_anchors = set(split.eval_anchors) | set(split.test_anchors)
     if set(forecast_meta) != set(predictions) or set(predictions) != expected_anchors:

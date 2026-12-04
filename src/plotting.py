@@ -36,7 +36,7 @@ def plot_anchors(result: EvaluateResult, out_path: str) -> str:
         if not pred.index.equals(truth.index):
             raise C.DataContractError(f"{asof} 的曲线预测与真值 index 不一致")
         if list(pred.columns) != ["p10", "p50", "p90"]:
-            raise C.DataContractError(f"{asof} 的预测列序不符合 v1.2")
+            raise C.DataContractError(f"{asof} 的预测列序不符合 v1.2.3")
 
         # pandas/matplotlib 保留 NaN 间断，不做任何插值。
         ax.plot(truth.index, truth.to_numpy(), label="RT truth", linewidth=0.8)

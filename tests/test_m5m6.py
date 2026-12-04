@@ -26,7 +26,7 @@ from tests.fixtures import synthetic_data_dir
 ASOF = pd.Timestamp("2025-05-01 23:45", tz=C.TZ)
 
 
-def _fake_bundle(trained_label_end_max=ASOF - pd.Timedelta("2D")):
+def _fake_bundle(trained_label_end_max=ASOF - pd.Timedelta("2D"), p10=30.0, p50=20.0, p90=10.0):
     class FakeModel:
         def __init__(self, value):
             self.value = value
@@ -35,9 +35,9 @@ def _fake_bundle(trained_label_end_max=ASOF - pd.Timedelta("2D")):
             return pd.Series(self.value, index=X.index, dtype="float64")
 
     return SimpleNamespace(
-        p10=FakeModel(30.0),
-        p50=FakeModel(20.0),
-        p90=FakeModel(10.0),
+        p10=FakeModel(p10),
+        p50=FakeModel(p50),
+        p90=FakeModel(p90),
         feature_columns=C.FEATURE_COLUMNS,
         trained_label_end_max=trained_label_end_max,
         model_version=C.MODEL_VERSION,
@@ -93,7 +93,7 @@ def test_predict_quantiles_keeps_index_and_column_order():
         predict_quantiles(X[list(reversed(C.FEATURE_COLUMNS))], bundle)
 
 
-def test_forecast_clamps_outer_quantiles_but_preserves_p50(tmp_path, monkeypatch):
+def test_forecast_repairs_quantile_crossing_and_preserves_p50(tmp_path, monkeypatch):
     data_dir = synthetic_data_dir(tmp_path, days=463)
     fake_features = types.ModuleType("src.features")
 
@@ -116,6 +116,9 @@ def test_forecast_clamps_outer_quantiles_but_preserves_p50(tmp_path, monkeypatch
     assert (pred["p90"] == 20.0).all()
     assert meta.p50_altered_count == 0
     assert meta.p50_altered_max_abs == 0.0
+    assert meta.clip_min is None
+    assert meta.clip_max is None
+    assert meta.clip_changed_count == 0
     assert meta.quantile_crossing_count_before_fix == 2 * C.DEFAULT_HORIZON_STEPS
     assert meta.source_max_time["rt"] == ASOF
 
@@ -248,3 +251,53 @@ def test_evaluate_rejects_prediction_contract_mismatch(tmp_path, violation):
     )
     with pytest.raises(C.DataContractError):
         evaluate({ASOF: pred}, split, data_dir, forecast_meta={ASOF: meta})
+
+
+def test_forecast_does_not_clip_extreme_output(tmp_path, monkeypatch):
+    data_dir = synthetic_data_dir(tmp_path, days=463)
+    fake_features = types.ModuleType("src.features")
+
+    def build_features(view, asof, proxies, horizon_steps):
+        idx = C.forecast_index(asof, horizon_steps)
+        X = pd.DataFrame(0.0, index=idx, columns=C.FEATURE_COLUMNS)
+        meta = SimpleNamespace(
+            source_max_time={"rt": asof, "da": asof, "actuals": asof}
+        )
+        return SimpleNamespace(X=X, meta=meta)
+
+    fake_features.build_features = build_features
+    monkeypatch.setitem(sys.modules, "src.features", fake_features)
+
+    bundle = _fake_bundle(p10=-100.0, p50=-80.0, p90=-60.0)
+    pred, meta = forecast(ASOF, bundle, data_dir)
+    assert (pred["p10"] == -100.0).all()
+    assert (pred["p50"] == -80.0).all()
+    assert (pred["p90"] == -60.0).all()
+    assert meta.clip_min is None
+    assert meta.clip_max is None
+    assert meta.clip_changed_count == 0
+
+
+def test_capture_ratio_covers_t0_through_t29_and_uses_asof_anchor_id(monkeypatch):
+    idx = C.forecast_index(ASOF)
+    truth = pd.Series(1.0, index=idx, name="rt", dtype="float64")
+    pred = pd.DataFrame(
+        {"p10": 0.0, "p50": 1.0, "p90": 2.0}, index=idx, dtype="float64"
+    )
+    monkeypatch.setattr(
+        "src.evaluate.select_oracle_windows", lambda prices, day: ([], [], False)
+    )
+    monkeypatch.setattr(
+        "src.evaluate.select_p50_windows", lambda prices, day: ([], [], False)
+    )
+    monkeypatch.setattr(
+        "src.evaluate.select_quantile_windows", lambda prices, day: ([], [], False)
+    )
+    from src.evaluate import capture_ratio
+
+    result = capture_ratio(pred, truth, "p50")
+    daily = result.daily_results
+    assert len(daily) == 30
+    assert daily["trade_date"].iloc[0] == ASOF + C.FREQ_DELTA
+    assert daily["trade_date"].iloc[-1] == ASOF + pd.Timedelta(days=30)
+    assert set(daily["anchor_id"]) == {ASOF}

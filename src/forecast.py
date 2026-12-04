@@ -1,4 +1,4 @@
-"""M5: 按冻结的 v1.2 契约生成 30 天三分位预测。"""
+"""M5: 按冻结的 v1.2.3 契约生成 30 天三分位预测。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -129,23 +129,13 @@ def forecast(
     p50 = p50_raw.copy()
     p90 = np.maximum(p90_raw, p50_raw)
 
-    clip_min = C.CLIP_MIN if C.CLIP_MIN_CONFIRMED else None
-    clip_max = C.CLIP_MAX
-    if not C.CLIP_MIN_CONFIRMED and C.CLIP_MIN is not None:
-        raise C.DataContractError(
-            "CLIP_MIN_CONFIRMED=False 时 CLIP_MIN 必须为 None"
-        )
-    before_clip = np.column_stack([p10, p50, p90])
-    clipped = before_clip.copy()
-    if clip_min is not None:
-        clipped = np.maximum(clipped, float(clip_min))
-    if clip_max is not None:
-        clipped = np.minimum(clipped, float(clip_max))
-    clip_changed_count = int(
-        np.any(clipped != before_clip, axis=1).sum()
-    )
+    # H-2：外推期输出不做任何边界裁剪；仅保留 P50 夹逼后的分位数顺序。
+    clip_min = None
+    clip_max = None
+    clipped = np.column_stack([p10, p50, p90])
+    clip_changed_count = 0
 
-    # clip 对三列使用相同单调函数，理论上保持次序；仍按契约复核并修复。
+    # P50 夹逼仅修复分位数交叉，不是价格边界裁剪。
     p10_c, p50_c, p90_c = clipped.T
     p10_c = np.minimum(p10_c, p50_c)
     p90_c = np.maximum(p90_c, p50_c)

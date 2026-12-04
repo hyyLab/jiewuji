@@ -1,4 +1,4 @@
-"""M1 数据审计（v1.2 冻结接口）。audit_asof 只进训练/预测前质检链。"""
+"""M1 数据审计（v1.2.1 冻结接口）。audit_asof 只进训练/预测前质检链。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -9,10 +9,7 @@ import pandas as pd
 
 from src import config as C
 
-
-def _resolve(data_dir: str) -> Path:
-    p = Path(data_dir)
-    return p if p.is_absolute() else C.ROOT / p
+DataContractError = C.DataContractError
 
 
 @dataclass
@@ -22,6 +19,8 @@ class AuditResult:
     time_range: dict[str, tuple[pd.Timestamp, pd.Timestamp]]
     duplicate_datetime_count: dict[str, int]
     duplicate_version_count: dict[str, int]
+    ordering_violation_count: dict[str, int]
+    multi_version_time_count: int
     invalid_interval_count: dict[str, int]
     missing_rate_per_column: dict[str, float]
     valid_count_per_column: dict[str, int]
@@ -47,47 +46,33 @@ class FullAuditResult:
     diagnostics: dict[str, object]
 
 
-def _load(data_dir: Path, filename: str) -> tuple[pd.DataFrame, list[str]]:
-    path = data_dir / filename
+def _resolve(data_dir: str) -> Path:
+    return C._resolve(data_dir)
+
+
+def _load(path: Path, filename: str, cols: tuple[str, ...]) -> tuple[pd.DataFrame, list[str]]:
+    """F-01/F-10：与 FeatureView 同源解析；诊断工具收集错误而不抛。"""
     if not path.exists():
         return pd.DataFrame(), [f"缺失文件: {path}"]
-    df = pd.read_csv(path)
-    if C.DATETIME_COL not in df.columns:
-        return df, [f"{filename} 缺少 {C.DATETIME_COL}"]
-    df[C.DATETIME_COL] = pd.to_datetime(df[C.DATETIME_COL], utc=True).dt.tz_convert(C.TZ)
-    if C.FCST_PUBLISHED_COL in df.columns:
-        df[C.FCST_PUBLISHED_COL] = pd.to_datetime(
-            df[C.FCST_PUBLISHED_COL], utc=True
-        ).dt.tz_convert(C.TZ)
+    raw = pd.read_csv(path)
+    try:
+        df = C.parse_table(raw, filename, cols)
+    except (DataContractError, ValueError, TypeError) as exc:
+        return pd.DataFrame(), [f"{filename}: {exc}"]
     return df, []
 
 
-def _numeric(df: pd.DataFrame, cols: tuple[str, ...]) -> pd.DataFrame:
-    out = df.copy()
-    for c in cols:
-        if c not in out.columns:
-            continue
-        s = out[c]
-        if s.dtype == object:
-            s = s.replace(r"^\s*$", np.nan, regex=True)
-        try:
-            out[c] = pd.to_numeric(s, errors="raise").astype("float64")
-        except (ValueError, TypeError) as exc:
-            raise C.DataContractError(f"{c} 存在无法转换的非空字符串: {exc}") from exc
-    return out
-
-
-def _cut_asof(df: pd.DataFrame, asof: pd.Timestamp, is_forecast: bool) -> pd.DataFrame:
+def _cut_asof(df: pd.DataFrame, asof: pd.Timestamp) -> pd.DataFrame:
     if df.empty:
         return df
     m = df[C.DATETIME_COL] <= asof
-    if is_forecast and C.FCST_PUBLISHED_COL in df.columns:
+    if C.FCST_PUBLISHED_COL in df.columns:
         m &= df[C.FCST_PUBLISHED_COL] <= asof
     return df.loc[m].copy()
 
 
 def _quantile_missing(rt: pd.Series) -> dict[str, float]:
-    """按可观测 RT 价格分位分组，观察各组对应时段的缺失率。"""
+    """按可观测 RT 价格分位分组，观察各组对应时段的缺失情况。"""
     obs = rt.dropna()
     if obs.empty:
         return {}
@@ -130,68 +115,81 @@ def audit_asof(data_dir: str, asof: pd.Timestamp) -> AuditResult:
     warnings: list[str] = []
 
     specs = [
-        (C.RT_FILE, (C.RT_RAW_COL,), False),
-        (C.DA_FILE, (C.DA_RAW_COL,), False),
-        (C.ACTUALS_FILE, tuple(C.ACTUALS_COLS), False),
-        (C.FORECASTS_FILE, tuple(C.FCST_COLS), True),
+        (C.RT_FILE, (C.RT_RAW_COL,)),
+        (C.DA_FILE, (C.DA_RAW_COL,)),
+        (C.ACTUALS_FILE, tuple(C.ACTUALS_COLS)),
+        (C.FORECASTS_FILE, tuple(C.FCST_COLS)),
     ]
+    full: dict[str, pd.DataFrame] = {}
     raw: dict[str, pd.DataFrame] = {}
-    for filename, cols, is_fcst in specs:
-        df, errs = _load(d, filename)
+    for filename, cols in specs:
+        df, errs = _load(d / filename, filename, cols)
         schema_errors.extend(errs)
         if df.empty:
-            raw[filename] = df
+            full[filename] = pd.DataFrame()
+            raw[filename] = pd.DataFrame()
             continue
-        for c in cols:
-            if c not in df.columns:
-                schema_errors.append(f"{filename} 缺少 {c}")
-        df = _numeric(df, cols)
-        raw[filename] = _cut_asof(df, asof, is_fcst)
+        # F-03/F-08：全表（asof 截断前）执行与 FeatureView 相同的契约校验。
+        # D-4 违例升级进 schema_errors，由 main.py 第 2 步统一硬失败。
+        schema_errors.extend(f"{filename}: {e}" for e in C.validate_table(df, filename, cols))
+        full[filename] = df
+        raw[filename] = _cut_asof(df, asof)
 
     row_count = {k: int(len(v)) for k, v in raw.items()}
     time_range: dict[str, tuple[pd.Timestamp, pd.Timestamp]] = {}
     duplicate_datetime_count: dict[str, int] = {}
     duplicate_version_count: dict[str, int] = {}
+    ordering_violation_count: dict[str, int] = {}
     invalid_interval_count: dict[str, int] = {}
     missing_rate_per_column: dict[str, float] = {}
     valid_count_per_column: dict[str, int] = {}
+    multi_version_time_count = 0
 
-    for filename, cols, is_fcst in specs:
+    for filename, cols in specs:
+        src = full[filename]
         df = raw[filename]
-        if df.empty:
+        if src.empty:
             time_range[filename] = (pd.NaT, pd.NaT)
             duplicate_datetime_count[filename] = 0
             duplicate_version_count[filename] = 0
+            ordering_violation_count[filename] = 0
             invalid_interval_count[filename] = 0
             for c in cols:
                 missing_rate_per_column[f"{filename}:{c}"] = float("nan")
                 valid_count_per_column[f"{filename}:{c}"] = 0
             warnings.append(f"{filename} 无 <=asof 数据")
             continue
-        ts = df[C.DATETIME_COL]
-        time_range[filename] = (ts.min(), ts.max())
-        duplicate_datetime_count[filename] = int(ts.duplicated().sum())
-        if is_fcst and C.FCST_PUBLISHED_COL in df.columns:
+        ts = src[C.DATETIME_COL]
+        dts = raw[filename][C.DATETIME_COL] if not df.empty else ts.iloc[:0]
+        time_range[filename] = (dts.min() if len(dts) else pd.NaT,
+                                dts.max() if len(dts) else pd.NaT)
+        has_col = C.FCST_PUBLISHED_COL in src.columns
+        if has_col:
+            # F-07：forecast 的合法多版本不计入 duplicate_datetime_count。
+            duplicate_datetime_count[filename] = 0
             duplicate_version_count[filename] = int(
-                df.duplicated(subset=[C.DATETIME_COL, C.FCST_PUBLISHED_COL]).sum()
+                src.duplicated(subset=[C.DATETIME_COL, C.FCST_PUBLISHED_COL]).sum()
             )
+            vc = ts.value_counts()
+            multi_version_time_count = int((vc > 1).sum())
         else:
+            duplicate_datetime_count[filename] = int(ts.duplicated().sum())
             duplicate_version_count[filename] = 0
-        uniq = ts.drop_duplicates().sort_values()
+        # F-07：不排序，独立报告顺序违例与间隔违例。
+        ordering_violation_count[filename] = int((ts.diff().dropna() < pd.Timedelta(0)).sum())
+        uniq = ts.drop_duplicates()
         invalid_interval_count[filename] = int(
             (uniq.diff().dropna() != C.FREQ_DELTA).sum()
-        )
+        ) if len(uniq) > 1 else 0
         for c in cols:
-            if c not in df.columns:
-                continue
             key = f"{filename}:{c}"
-            missing_rate_per_column[key] = float(df[c].isna().mean())
-            valid_count_per_column[key] = int(df[c].notna().sum())
+            missing_rate_per_column[key] = float(df[c].isna().mean()) if not df.empty else float("nan")
+            valid_count_per_column[key] = int(df[c].notna().sum()) if not df.empty else 0
 
     rt_df = raw[C.RT_FILE]
     rt = (
         rt_df.set_index(C.DATETIME_COL)[C.RT_RAW_COL].astype("float64")
-        if not rt_df.empty and C.RT_RAW_COL in rt_df.columns
+        if not rt_df.empty
         else pd.Series(dtype="float64")
     )
     if not rt.empty:
@@ -223,19 +221,17 @@ def audit_asof(data_dir: str, asof: pd.Timestamp) -> AuditResult:
             columns=["slot", "missing_rate", "observed_count"]
         )
 
-    fc_df = raw[C.FORECASTS_FILE]
-    has_vintage = (
-        not fc_df.empty and C.FCST_PUBLISHED_COL in fc_df.columns
-    ) or (
-        C.FCST_PUBLISHED_COL in pd.read_csv(d / C.FORECASTS_FILE, nrows=0).columns
-        if (d / C.FORECASTS_FILE).exists()
-        else False
-    )
+    # F-08：D-4 在 asof 截断前的全表统计，且违例进入 schema_errors（不再只是 warning）。
+    fc_full = full[C.FORECASTS_FILE]
     backfill = 0
-    if has_vintage and not fc_df.empty:
-        backfill = int((fc_df[C.FCST_PUBLISHED_COL] > fc_df[C.DATETIME_COL]).sum())
+    if not fc_full.empty and C.FCST_PUBLISHED_COL in fc_full.columns:
+        backfill = int((fc_full[C.FCST_PUBLISHED_COL] > fc_full[C.DATETIME_COL]).sum())
         if backfill:
-            warnings.append(f"published_at > valid_time 违例 {backfill} 条（D-4）")
+            schema_errors.append(f"{C.FORECASTS_FILE}: D-4 published_at > valid_time: {backfill} 条")
+            warnings.append(f"D-4 全表违例 {backfill} 条（截断前统计）")
+
+    # F-09：与 FeatureView 共用唯一 vintage 判定入口。
+    forecast_vintage_available = C.detect_forecast_vintage(str(d))
 
     return AuditResult(
         fit_end=asof,
@@ -243,6 +239,8 @@ def audit_asof(data_dir: str, asof: pd.Timestamp) -> AuditResult:
         time_range=time_range,
         duplicate_datetime_count=duplicate_datetime_count,
         duplicate_version_count=duplicate_version_count,
+        ordering_violation_count=ordering_violation_count,
+        multi_version_time_count=multi_version_time_count,
         invalid_interval_count=invalid_interval_count,
         missing_rate_per_column=missing_rate_per_column,
         valid_count_per_column=valid_count_per_column,
@@ -251,7 +249,7 @@ def audit_asof(data_dir: str, asof: pd.Timestamp) -> AuditResult:
         missing_by_calendar=missing_by_calendar,
         missing_by_slot=missing_by_slot,
         missing_adjacent_price=_adjacent_price(rt),
-        forecast_vintage_available=bool(has_vintage),
+        forecast_vintage_available=forecast_vintage_available,
         vintage_backfill_violation_count=backfill,
         schema_errors=schema_errors,
         warnings=warnings,

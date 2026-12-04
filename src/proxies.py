@@ -1,4 +1,4 @@
-"""M2 代理生成器（v1.2 冻结接口）。"""
+"""M2 代理生成器（v1.2.1 冻结接口）。"""
 from __future__ import annotations
 
 from dataclasses import dataclass
@@ -43,6 +43,11 @@ class ProxyBundle:
     forecast_vintage_available: bool
     meta: dict[str, ProxyMeta]
 
+    @property
+    def fcst_missing_mask_compressed(self) -> pd.Series:
+        """F-10/§1.6：M3 唯一合法压缩口径（整行任一列缺失即 1）。"""
+        return self.fcst_missing_mask.any(axis=1).astype("int8")
+
 
 def _keys(idx: pd.DatetimeIndex) -> pd.DataFrame:
     return pd.DataFrame(
@@ -62,6 +67,7 @@ def _template(
     asof: pd.Timestamp,
     min_samples: int,
 ) -> tuple[pd.Series, int, bool]:
+    """F-12(4)：历史为空时返回全 NaN + fallback_used=True，不抛错。"""
     cutoff = asof - weeks * 7 * C.STEPS_PER_DAY * C.FREQ_DELTA
     h = hist.loc[hist.index >= cutoff].dropna()
     if h.empty:
@@ -149,6 +155,38 @@ def fcst_proxy(
     return out, metas
 
 
+# ---------------------------------------------------------------------------
+# F-05：real 入口完整断言（列序 / index / dtype / D-4 / asof 可见性）
+# ---------------------------------------------------------------------------
+
+def _validate_real(
+    real: pd.DataFrame,
+    asof: pd.Timestamp,
+    idx: pd.DatetimeIndex,
+) -> None:
+    expected = list(C.FCST_COLS) + [C.FCST_PUBLISHED_COL]
+    if len(real) == 0 and len(real.columns) == 0:
+        return  # build_proxy_bundle() 无 vintage 时的唯一合法降级哨兵
+    if list(real.columns) != expected:
+        raise DataContractError("real 列名/列序必须严格等于 FCST_COLS + published_at")
+    if len(real) == 0:
+        return  # F-06：有 vintage 但未来 192 点全不可见（列齐 0 行）
+    if not isinstance(real.index, pd.DatetimeIndex) or str(real.index.tz) != C.TZ:
+        raise DataContractError("real.index 必须为 Asia/Shanghai 的 DatetimeIndex")
+    if not real.index.is_unique or not real.index.is_monotonic_increasing:
+        raise DataContractError("real.index 必须唯一且严格升序（禁止静默去重/排序）")
+    pub = real[C.FCST_PUBLISHED_COL]
+    if not isinstance(pub.dtype, pd.DatetimeTZDtype) or str(pub.dtype.tz) != C.TZ:
+        raise DataContractError("real.published_at 必须为 datetime64[ns, Asia/Shanghai]")
+    if (pub.astype("int64").to_numpy() > real.index.astype("int64").to_numpy()).any():
+        raise DataContractError("published_at > valid_time（D-4 硬断言）")
+    if (pub > asof).any():
+        raise LeakageError("real 含 published_at > asof 的不可见版本")
+    upper = idx[min(C.REAL_FCST_STEPS, len(idx)) - 1]
+    if real.index.min() < idx[0] or real.index.max() > upper:
+        raise LeakageError("real 的 valid_time 越出 [forecast_start, +191*FREQ]")
+
+
 def blend_forecasts(
     real: pd.DataFrame,
     proxy: pd.DataFrame,
@@ -161,13 +199,15 @@ def blend_forecasts(
         raise DataContractError("fcst_proxy 列名/列序必须严格等于 FCST_COLS")
     if not proxy.index.equals(idx):
         raise DataContractError("fcst_proxy index 必须等于 forecast_index")
+    if real is None:
+        raise DataContractError("real 不得为 None，无 vintage 时传列齐 0 行 DataFrame")
 
-    has_real = (
-        real is not None
-        and not real.empty
-        and C.FCST_PUBLISHED_COL in real.columns
-        and set(C.FCST_COLS) <= set(real.columns)
-    )
+    _validate_real(real, asof, idx)
+
+    # F-06：切换点只由「vintage 结构是否可用」决定，不由「是否有真实行」决定。
+    vintage_schema = list(real.columns) == list(C.FCST_COLS) + [C.FCST_PUBLISHED_COL]
+    use_real_rows = vintage_schema and not real.empty
+
     fcst = pd.DataFrame(index=idx, columns=list(C.FCST_COLS), dtype="float64")
     mask = pd.DataFrame(0, index=idx, columns=list(C.FCST_COLS), dtype="int8")
     is_real = np.zeros(len(idx), dtype="int8")
@@ -178,11 +218,10 @@ def blend_forecasts(
         use_real = False
         vals = None
         pub = None
-        if has_real and h <= C.REAL_FCST_STEPS and t in real.index:
+        if use_real_rows and h <= C.REAL_FCST_STEPS and t in real.index:
             row = real.loc[t]
-            if isinstance(row, pd.DataFrame):
-                row = row.iloc[-1]
             cand = row[list(C.FCST_COLS)]
+            # F-12(3)：任一列缺失 -> 整行六列全部回退代理。
             if cand.notna().all():
                 use_real = True
                 vals = cand.to_numpy(dtype="float64")
@@ -204,7 +243,7 @@ def blend_forecasts(
     if np.any((age == C.FCST_AGE_SENTINEL) & (is_real == 1)):
         raise DataContractError("fcst_age=-1 时 is_fcst_real 必须为 0")
 
-    switch = idx[C.REAL_FCST_STEPS] if has_real and horizon_steps > C.REAL_FCST_STEPS else None
+    switch = idx[C.REAL_FCST_STEPS] if vintage_schema and horizon_steps > C.REAL_FCST_STEPS else None
     return BlendResult(
         fcst=fcst,
         is_fcst_real=pd.Series(is_real, index=idx, name="is_fcst_real", dtype="int8"),
@@ -230,7 +269,8 @@ def build_proxy_bundle(
         hi = idx[min(C.REAL_FCST_STEPS, horizon_steps) - 1]
         real = view.forecasts(idx[0], hi)
     else:
-        # P1-5：无 vintage 时跳过 view.forecasts()（该方法会抛 DataContractError）
+        # P1-5：无 vintage 时跳过 view.forecasts()，传「无列的空 DataFrame」
+        # 作为唯一合法降级哨兵，使 vintage_schema=False、switch_time=None。
         real = pd.DataFrame()
     br = blend_forecasts(real, fproxy, asof, horizon_steps)
 

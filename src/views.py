@@ -1,9 +1,8 @@
-"""M0 数据视图与防泄漏哨兵（v1.2 冻结接口）。"""
+"""M0 数据视图与防泄漏哨兵（v1.2.1 冻结接口）。"""
 from __future__ import annotations
 
 from pathlib import Path
 
-import numpy as np
 import pandas as pd
 
 from src import config as C
@@ -13,56 +12,24 @@ LeakageError = C.LeakageError
 DataContractError = C.DataContractError
 
 _INTERNAL_COLS = (C.RT_INTERNAL_COL, C.DA_INTERNAL_COL) + tuple(C.ACTUALS_COLS)
-_NS_PER_STEP = 15 * 60 * 1_000_000_000
 
 
-def _resolve(data_dir: str) -> Path:
-    p = Path(data_dir)
-    return p if p.is_absolute() else C.ROOT / p
-
-
-def _check_tz(t: pd.Timestamp, label: str) -> None:
-    if not isinstance(t, pd.Timestamp) or t.tz is None or str(t.tz) != C.TZ:
-        raise DataContractError(f"{label} 必须是带 {C.TZ} 时区的 pd.Timestamp")
-
-
-def _read_table(
-    path: Path,
-    value_cols: tuple[str, ...],
-    unique_keys: tuple[str, ...],
-    tz_cols: tuple[str, ...] = (),
-) -> pd.DataFrame:
+def _read_table(path: Path, value_cols: tuple[str, ...]) -> pd.DataFrame:
+    """F-01/F-03：解析与校验全部下沉到 config 公共工具，生产侧拿非空错误即抛。"""
     if not path.exists():
         raise DataContractError(f"缺失文件: {path}")
-    df = pd.read_csv(path)
-    required = (C.DATETIME_COL,) + tuple(value_cols) + tuple(tz_cols)
-    missing = [c for c in required if c not in df.columns]
-    if missing:
-        raise DataContractError(f"{path.name} 缺少字段: {missing}")
-
-    for c in (C.DATETIME_COL,) + tuple(tz_cols):
-        df[c] = pd.to_datetime(df[c], utc=True).dt.tz_convert(C.TZ)
-        ns = df[c].astype("int64").to_numpy()
-        if (ns % _NS_PER_STEP != 0).any():
-            raise DataContractError(f"{path.name}.{c} 存在非 15 分钟对齐时间戳")
-
-    for c in value_cols:
-        s = df[c]
-        if s.dtype == object:
-            s = s.replace(r"^\s*$", np.nan, regex=True)
-        df[c] = pd.to_numeric(s, errors="raise").astype("float64")
-
-    if df.duplicated(subset=list(unique_keys)).any():
-        raise DataContractError(f"{path.name} 唯一性键 {unique_keys} 存在重复")
-    if not df[C.DATETIME_COL].is_monotonic_increasing:
-        raise DataContractError(f"{path.name} 时间戳非严格升序（禁止静默排序）")
+    raw = pd.read_csv(path)
+    df = C.parse_table(raw, path.name, value_cols)
+    errors = C.validate_table(df, path.name, value_cols)
+    if errors:
+        raise DataContractError(f"{path.name}: " + " | ".join(errors))
     return df
 
 
 class BaseView:
     def __init__(self, data_dir: str, asof: pd.Timestamp) -> None:
         self.asof = C.validate_asof(asof)
-        self.data_dir = _resolve(data_dir)
+        self.data_dir = C._resolve(data_dir)
         self._cache: dict[tuple, pd.DataFrame] = {}
         self.forecast_vintage_available = False
         self.dropped_future_version_count = 0
@@ -75,52 +42,45 @@ class BaseView:
     def _load_all(self) -> None:
         d = self.data_dir
 
-        rt = _read_table(d / C.RT_FILE, (C.RT_RAW_COL,), (C.DATETIME_COL,))
+        rt = _read_table(d / C.RT_FILE, (C.RT_RAW_COL,))
         rt = rt.loc[rt[C.DATETIME_COL] <= self.asof].rename(columns=C.RT_RAW_TO_INTERNAL)
         self._rt = rt.set_index(C.DATETIME_COL)[C.RT_INTERNAL_COL].astype("float64")
 
-        da = _read_table(d / C.DA_FILE, (C.DA_RAW_COL,), (C.DATETIME_COL,))
+        da = _read_table(d / C.DA_FILE, (C.DA_RAW_COL,))
         da = da.loc[da[C.DATETIME_COL] <= self.asof].rename(columns=C.DA_RAW_TO_INTERNAL)
         self._da = da.set_index(C.DATETIME_COL)[C.DA_INTERNAL_COL].astype("float64")
 
-        act = _read_table(d / C.ACTUALS_FILE, tuple(C.ACTUALS_COLS), (C.DATETIME_COL,))
+        act = _read_table(d / C.ACTUALS_FILE, tuple(C.ACTUALS_COLS))
         act = act.loc[act[C.DATETIME_COL] <= self.asof]
         self._actuals = act.set_index(C.DATETIME_COL)[list(C.ACTUALS_COLS)].astype("float64")
 
+        # F-11 三态：物理列 / vintage_enabled / 唯一性键
         fcst_path = d / C.FORECASTS_FILE
         head = pd.read_csv(fcst_path, nrows=0)
-        has_vintage = C.FCST_PUBLISHED_COL in head.columns
-        if C.FORECAST_VINTAGE_POLICY == "require" and not has_vintage:
-            raise DataContractError("policy=require 但 forecasts 缺少 published_at")
-        self.forecast_vintage_available = has_vintage and C.FORECAST_VINTAGE_POLICY != "disable"
+        physical_has_col = C.FCST_PUBLISHED_COL in head.columns
+        vintage_enabled = C.detect_forecast_vintage(d)
+        self.forecast_vintage_available = bool(vintage_enabled)
 
-        if has_vintage:
-            fc = _read_table(
-                fcst_path,
-                tuple(C.FCST_COLS),
-                (C.DATETIME_COL, C.FCST_PUBLISHED_COL),
-                tz_cols=(C.FCST_PUBLISHED_COL,),
-            )
-            # D-4 硬断言：published_at <= valid_time
-            if (fc[C.FCST_PUBLISHED_COL].astype("int64").to_numpy()
-                    > fc[C.DATETIME_COL].astype("int64").to_numpy()).any():
-                raise DataContractError("published_at > valid_time（D-4 硬断言）")
+        # 只要物理含 published_at，任何 policy 下都执行完整 vintage 校验
+        # （列齐备 / tz / 网格 / 复合唯一 / 排序 / D-4 全表硬断言），
+        # 保证数据契约严格度不随 policy 漂移，且事后修订回填无法绕过 D-4。
+        fc = _read_table(fcst_path, tuple(C.FCST_COLS))
+
+        if physical_has_col:
             future_pub = fc[C.FCST_PUBLISHED_COL] > self.asof
             self.dropped_future_version_count = int(future_pub.sum())
             fc = fc.loc[~future_pub]
-            fc = (fc.sort_values([C.DATETIME_COL, C.FCST_PUBLISHED_COL])
-                    .groupby(C.DATETIME_COL, as_index=False).tail(1)
-                    .sort_values(C.DATETIME_COL))
-        else:
-            fc = _read_table(fcst_path, tuple(C.FCST_COLS), (C.DATETIME_COL,))
+            # F-03：输入已由 validate_table 保证复合键非降序，禁止静默 sort_values。
+            # 每个 valid_time 取「asof 时已发布的最新版本」（组内最后一行）。
+            fc = fc.groupby(C.DATETIME_COL, as_index=False, sort=False).tail(1)
 
-        # D-8：历史可见段（供 fcst_proxy 模板）
+        # 历史可见段（供 fcst_proxy 模板）：两种 policy 下逐位相同。
         hist = fc.loc[fc[C.DATETIME_COL] <= self.asof].set_index(C.DATETIME_COL)
         self._fcst_history = hist[list(C.FCST_COLS)].astype("float64").copy()
         self._fcst_history.index.name = "valid_time"
 
-        # 未来真实段（供 forecasts）；无 vintage 时为空
-        if self.forecast_vintage_available:
+        # 未来真实段：仅由 vintage_enabled 决定是否填充。
+        if vintage_enabled:
             hi = self.forecast_start + (C.REAL_FCST_STEPS - 1) * C.FREQ_DELTA
             fut = fc.loc[(fc[C.DATETIME_COL] >= self.forecast_start)
                          & (fc[C.DATETIME_COL] <= hi)].set_index(C.DATETIME_COL)
@@ -132,8 +92,9 @@ class BaseView:
             )
 
     def _check_range(self, start: pd.Timestamp, end: pd.Timestamp) -> None:
-        _check_tz(start, "start")
-        _check_tz(end, "end")
+        # F-02：请求边界必须落在 15 分钟网格，否则 .loc 会静默返回部分数据。
+        C.validate_grid(start, "start")
+        C.validate_grid(end, "end")
         if start > end:
             raise DataContractError("start 不得晚于 end")
         if end > self.asof:
@@ -191,26 +152,27 @@ class FeatureView(BaseView):
         self, valid_start: pd.Timestamp, valid_end: pd.Timestamp
     ) -> pd.DataFrame:
         if not self.forecast_vintage_available:
-            raise DataContractError("无 published_at，禁止冒充真实 forecast（0.4 降级）")
-        _check_tz(valid_start, "valid_start")
-        _check_tz(valid_end, "valid_end")
+            raise DataContractError("无 vintage，禁止冒充真实 forecast（0.4 降级）")
+        C.validate_grid(valid_start, "valid_start")
+        C.validate_grid(valid_end, "valid_end")
         lo = self.forecast_start
         hi = lo + (C.REAL_FCST_STEPS - 1) * C.FREQ_DELTA
         if valid_start < lo or valid_end > hi or valid_start > valid_end:
-            raise LeakageError("forecasts 请求越出 [forecast_start, +191*FREQ]，不 clamp（D-9）")
+            raise LeakageError("forecasts 请求越出 [forecast_start, +191*FREQ]，不 clamp")
         out = self._fcst_future.loc[valid_start:valid_end].copy()
         out.index.name = "valid_time"
-        if (out[C.FCST_PUBLISHED_COL].astype("int64").to_numpy()
-                > out.index.astype("int64").to_numpy()).any():
-            raise DataContractError("published_at > valid_time（D-4 硬断言）")
-        if (out[C.FCST_PUBLISHED_COL] > self.asof).any():
-            raise LeakageError("存在 published_at > asof 的版本")
+        if len(out):
+            if (out[C.FCST_PUBLISHED_COL].astype("int64").to_numpy()
+                    > out.index.astype("int64").to_numpy()).any():
+                raise DataContractError("published_at > valid_time（D-4 硬断言）")
+            if (out[C.FCST_PUBLISHED_COL] > self.asof).any():
+                raise LeakageError("存在 published_at > asof 的版本")
         return out[list(C.FCST_COLS) + [C.FCST_PUBLISHED_COL]].copy()
 
     def fcst_history(
         self, start: pd.Timestamp, end: pd.Timestamp
     ) -> pd.DataFrame:
-        """D-8：只返回 valid_time <= asof 的历史可见版本，供 M2 构造代理模板。"""
+        """只返回 valid_time <= asof 的历史可见版本，供 M2 构造代理模板。"""
         self._check_range(start, end)
         out = self._fcst_history.loc[start:end][list(C.FCST_COLS)].copy()
         out.index.name = "valid_time"
@@ -221,6 +183,10 @@ class FeatureView(BaseView):
             raise DataContractError(f"非法滚动列: {column}")
         if not isinstance(window_steps, int) or isinstance(window_steps, bool) or window_steps <= 0:
             raise DataContractError("window_steps 必须为正整数")
+        # F-04：precompute() 的产物必须被实际读取，缓存键含 asof。
+        hit = self._cache.get((self.asof, column, window_steps))
+        if hit is not None:
+            return hit.copy()
         return self._rolling(column, window_steps, self.asof)
 
     def precompute(self, anchors: list[pd.Timestamp]) -> None:
@@ -229,10 +195,11 @@ class FeatureView(BaseView):
             if a > self.asof:
                 raise LeakageError(f"预计算锚点 {a} 越过当前 asof")
         for a in anchors:
-            for col in (C.RT_INTERNAL_COL, C.DA_INTERNAL_COL):
-                self._cache[(a, col, 7 * C.STEPS_PER_DAY)] = self._rolling(
-                    col, 7 * C.STEPS_PER_DAY, a
-                )
+            for col in _INTERNAL_COLS:
+                for window in C.PRECOMPUTE_WINDOWS:
+                    key = (a, col, window)
+                    if key not in self._cache:
+                        self._cache[key] = self._rolling(col, window, a)
 
 
 DataView = FeatureView  # 兼容别名，禁止重新定义第二个类

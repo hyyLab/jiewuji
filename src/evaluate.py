@@ -110,6 +110,12 @@ def settle_daily_trade(
     prices = _validate_price_series(prices)
     if len(prices) != C.STEPS_PER_DAY:
         raise C.DataContractError("settle_daily_trade 只接受完整单日 96 点")
+    expected_day_index = pd.date_range(
+        prices.index[0].normalize(), periods=C.STEPS_PER_DAY, freq=C.FREQ, tz=C.TZ
+    )
+    expected_day_index.name = "valid_time"
+    if not prices.index.equals(expected_day_index):
+        raise C.DataContractError("settle_daily_trade 的 prices 必须是同一自然日连续 96 点")
     if not (0 < eta_c <= 1 and 0 < eta_d <= 1):
         raise C.DataContractError("eta_c / eta_d 必须在 (0, 1] 内")
     if power_mw <= 0 or capacity_mwh <= 0 or c_deg_per_chg_mwh < 0:
@@ -315,7 +321,7 @@ def _capture_from_daily(daily: pd.DataFrame) -> CaptureResult:
         eligible_days=int(len(eligible)),
         total_days=total_days,
         missing_days=int((~daily["valid_day"].astype(bool)).sum()) if len(daily) else 0,
-        negative_price_days=int(valid["negative_price_day"].astype(bool).sum()) if total_days else 0,
+        negative_price_days=int(daily["negative_price_day"].astype(bool).sum()) if len(daily) else 0,
         oracle_profit_total_yuan=oracle_total,
         pred_profit_total_yuan=pred_total,
         eligible_oracle_profit_yuan=eligible_oracle,

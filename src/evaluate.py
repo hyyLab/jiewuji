@@ -259,23 +259,93 @@ def select_quantile_windows(
     return (charge, discharge, True) if _spread(p_dis_gate, p_chg_gate) > 0 else ([], [], False)
 
 
+def _oracle_window_energy_coefficients() -> tuple[np.ndarray, np.ndarray, float]:
+    """复现 settle_daily_trade 的逐点 SOC 电量路径；价格仅影响线性成本/收入。"""
+    eta_c, eta_d = C.ETA_C, C.ETA_D
+    power_mw, capacity_mwh = C.BATTERY_POWER_MW, C.BATTERY_CAPACITY_MWH
+    c_deg = C.C_DEG_PER_CHG_MWH
+    if not (0 < eta_c <= 1 and 0 < eta_d <= 1):
+        raise C.DataContractError("eta_c / eta_d 必须在 (0, 1]")
+    if power_mw <= 0 or capacity_mwh <= 0 or c_deg < 0:
+        raise C.DataContractError("功率、容量必须为正，退化成本不得为负")
+
+    step_limit = power_mw * C.FREQ_DELTA.total_seconds() / 3600.0
+    soc = 0.0
+    charge_energy = []
+    for _ in range(C.CHARGE_WINDOW_STEPS):
+        e_grid = min(step_limit, max(0.0, (capacity_mwh - soc) / eta_c))
+        soc += eta_c * e_grid
+        charge_energy.append(e_grid)
+
+    discharge_energy = []
+    for _ in range(C.DISCHARGE_WINDOW_STEPS):
+        e_grid = min(step_limit, max(0.0, soc * eta_d))
+        soc -= e_grid / eta_d
+        if abs(soc) < 1e-10:
+            soc = 0.0
+        discharge_energy.append(e_grid)
+
+    if abs(soc) > 1e-8:
+        raise C.DataContractError(
+            f"日循环未闭合：SOC_end={soc:.12f} MWh；所选窗口未能耗尽当日充入能量"
+        )
+    charge_array = np.asarray(charge_energy, dtype="float64")
+    discharge_array = np.asarray(discharge_energy, dtype="float64")
+    degradation_cost = c_deg * float(charge_array.sum())
+    return charge_array, discharge_array, degradation_cost
+
+
 def select_oracle_windows(
     rt_true: pd.Series, trade_date: pd.Timestamp
 ) -> tuple[list[pd.Timestamp], list[pd.Timestamp], bool]:
+    """批量评估所有合法窗口对；保持旧实现的候选顺序与首个并列最优规则。"""
     trade_date = _validate_trade_date(trade_date)
     day = _daily_prices(_validate_price_series(rt_true), trade_date)
-    best_profit = 0.0
-    best_pair: tuple[list[pd.Timestamp], list[pd.Timestamp]] | None = None
-    for charge, discharge in _candidate_windows(day.index):
-        if day.loc[charge + discharge].isna().any():
-            continue
-        result = settle_daily_trade(day, charge, discharge)
-        if result.profit_yuan > best_profit:
-            best_profit = result.profit_yuan
-            best_pair = (charge, discharge)
-    if best_pair is None:
+    n_c, n_d = C.CHARGE_WINDOW_STEPS, C.DISCHARGE_WINDOW_STEPS
+    values = day.to_numpy(dtype="float64", copy=False)
+
+    # 每个窗口的结算电量系数只由电池参数决定，与价格和窗口位置无关。
+    charge_energy, discharge_energy, degradation_cost = (
+        _oracle_window_energy_coefficients()
+    )
+    charge_windows = np.lib.stride_tricks.sliding_window_view(values, n_c)
+    discharge_windows = np.lib.stride_tricks.sliding_window_view(values, n_d)
+    charge_ok = ~np.isnan(charge_windows).any(axis=1)
+    discharge_ok = ~np.isnan(discharge_windows).any(axis=1)
+
+    # 对所有 8 点窗口一次性计算购电成本和售电收入。
+    with np.errstate(invalid="ignore", over="ignore"):
+        charge_cost = np.sum(charge_windows * charge_energy[None, :], axis=1)
+        discharge_revenue = np.sum(
+            discharge_windows * discharge_energy[None, :], axis=1
+        )
+        profits = (
+            discharge_revenue[None, :]
+            - charge_cost[:, None]
+            - degradation_cost
+        )
+
+    charge_starts = np.arange(len(charge_windows))
+    discharge_starts = np.arange(len(discharge_windows))
+    # 与 _candidate_windows 一致：先按充电起点升序，再按放电起点升序；
+    # 放电必须从充电窗结束后开始。NaN 窗口按旧逻辑跳过。
+    valid_pairs = (
+        charge_ok[:, None]
+        & discharge_ok[None, :]
+        & (discharge_starts[None, :] >= charge_starts[:, None] + n_c)
+    )
+    profits[~valid_pairs | np.isnan(profits)] = -np.inf
+
+    # np.argmax 在扁平 C 顺序下返回第一个最大值，等价于旧循环的严格 >。
+    best_flat = int(np.argmax(profits))
+    best_profit = float(profits.flat[best_flat])
+    if best_profit <= 0.0:
         return [], [], False
-    return best_pair[0], best_pair[1], True
+
+    charge_start, discharge_start = np.unravel_index(best_flat, profits.shape)
+    charge = list(day.index[charge_start:charge_start + n_c])
+    discharge = list(day.index[discharge_start:discharge_start + n_d])
+    return charge, discharge, True
 
 
 @dataclass

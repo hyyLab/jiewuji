@@ -20,6 +20,7 @@ from src.evaluate import (
     settle_daily_trade,
 )
 from src.forecast import ForecastMeta, forecast, predict_quantiles
+from src.model import ModelContractError
 from tests.fixtures import synthetic_data_dir
 
 
@@ -89,7 +90,7 @@ def test_predict_quantiles_keeps_index_and_column_order():
     assert list(result.columns) == ["p10", "p50", "p90"]
     assert result.index.equals(idx)
     assert result.dtypes.eq("float64").all()
-    with pytest.raises(C.DataContractError):
+    with pytest.raises(ModelContractError):
         predict_quantiles(X[list(reversed(C.FEATURE_COLUMNS))], bundle)
 
 
@@ -299,5 +300,5 @@ def test_capture_ratio_covers_t0_through_t29_and_uses_asof_anchor_id(monkeypatch
     daily = result.daily_results
     assert len(daily) == 30
     assert daily["trade_date"].iloc[0] == ASOF + C.FREQ_DELTA
-    assert daily["trade_date"].iloc[-1] == ASOF + pd.Timedelta(days=30)
+    assert daily["trade_date"].iloc[-1] == ASOF.normalize() + pd.Timedelta(days=30)
     assert set(daily["anchor_id"]) == {ASOF}

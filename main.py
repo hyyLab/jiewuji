@@ -73,14 +73,15 @@ def run(
     loaded = ModelBundle.load(model_dir)
 
     predictions: dict[pd.Timestamp, pd.DataFrame] = {}
+    forecast_meta = {}
     for anchor in split.eval_anchors + split.test_anchors:
         pred, meta = forecast(anchor, loaded, data_dir)
-        # evaluate() 的冻结签名只接收 predictions dict；保留 forecast() 独立返回的
-        # ForecastMeta 对象，供 AnchorCurves / ForecastMeta 报告使用。
-        pred.attrs["forecast_meta"] = meta
         predictions[anchor] = pred
+        forecast_meta[anchor] = meta
 
-    evaluated = evaluate(predictions, split, data_dir)
+    evaluated = evaluate(
+        predictions, split, data_dir, forecast_meta=forecast_meta
+    )
     output_path = Path(output_dir)
     if not output_path.is_absolute():
         output_path = C.ROOT / output_path

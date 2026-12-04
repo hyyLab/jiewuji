@@ -169,14 +169,82 @@ def test_evaluate_keeps_eval_and_test_separate(tmp_path, monkeypatch):
             p50_altered_max_abs=0.0, clip_changed_count=0,
             source_max_time={"rt": anchor},
         )
-        pred.attrs["forecast_meta"] = meta
         predictions[anchor] = pred
         metas[anchor] = meta
 
     split = SimpleNamespace(eval_anchors=[eval_asof], test_anchors=[test_asof])
-    result = evaluate(predictions, split, data_dir)
+    result = evaluate(predictions, split, data_dir, forecast_meta=metas)
     assert set(result.by_split) == {"eval", "test"}
     assert result.by_split["eval"].anchor_count == 1
     assert result.by_split["test"].anchor_count == 1
     assert set(result.forecast_meta) == {eval_asof, test_asof}
+    assert result.forecast_meta is metas
+    assert result.by_split["eval"].curves[eval_asof].meta is metas[eval_asof]
+    assert result.by_split["test"].curves[test_asof].meta is metas[test_asof]
     assert isinstance(result.by_split["eval"].curves[eval_asof], AnchorCurves)
+
+
+def test_evaluate_requires_explicit_forecast_meta(tmp_path):
+    data_dir = synthetic_data_dir(tmp_path, days=463)
+    split = SimpleNamespace(eval_anchors=[ASOF], test_anchors=[])
+    with pytest.raises(TypeError):
+        evaluate({}, split, data_dir)
+
+
+def test_evaluate_rejects_forecast_meta_key_mismatch(tmp_path):
+    data_dir = synthetic_data_dir(tmp_path, days=463)
+    split = SimpleNamespace(eval_anchors=[ASOF], test_anchors=[])
+    with pytest.raises(C.DataContractError):
+        evaluate({}, split, data_dir, forecast_meta={ASOF: object()})
+
+
+def test_evaluate_rejects_meta_asof_mismatch(tmp_path):
+    data_dir = synthetic_data_dir(tmp_path, days=463)
+    split = SimpleNamespace(eval_anchors=[ASOF], test_anchors=[])
+    idx = C.forecast_index(ASOF)
+    pred = pd.DataFrame({"p10": 1.0, "p50": 2.0, "p90": 3.0}, index=idx)
+    other = ASOF - pd.Timedelta(days=1)
+    meta = ForecastMeta(
+        asof=other, forecast_start=idx[0], horizon_steps=len(idx),
+        model_version=C.MODEL_VERSION, config_version=C.CONFIG_VERSION,
+        feature_schema_version=C.FEATURE_SCHEMA_VERSION,
+        forecast_vintage_available=False, real_forecast_steps=0,
+        proxy_forecast_steps=len(idx), forecast_switch_time=None,
+        clip_min=C.CLIP_MIN, clip_max=C.CLIP_MAX,
+        quantile_crossing_count_before_fix=0, p50_altered_count=0,
+        p50_altered_max_abs=0.0, clip_changed_count=0,
+        source_max_time={"rt": ASOF},
+    )
+    with pytest.raises(C.DataContractError):
+        evaluate({ASOF: pred}, split, data_dir, forecast_meta={ASOF: meta})
+
+
+@pytest.mark.parametrize("violation", ["horizon", "index", "columns"])
+def test_evaluate_rejects_prediction_contract_mismatch(tmp_path, violation):
+    data_dir = synthetic_data_dir(tmp_path, days=463)
+    split = SimpleNamespace(eval_anchors=[ASOF], test_anchors=[])
+    idx = C.forecast_index(ASOF)
+    pred = pd.DataFrame(
+        {"p10": 1.0, "p50": 2.0, "p90": 3.0}, index=idx, dtype="float64"
+    )
+    horizon = len(idx)
+    if violation == "index":
+        pred.index = pred.index + C.FREQ_DELTA
+        pred.index.name = "valid_time"
+    elif violation == "columns":
+        pred = pred.rename(columns={"p90": "p95"})
+    elif violation == "horizon":
+        horizon -= 1
+    meta = ForecastMeta(
+        asof=ASOF, forecast_start=idx[0], horizon_steps=horizon,
+        model_version=C.MODEL_VERSION, config_version=C.CONFIG_VERSION,
+        feature_schema_version=C.FEATURE_SCHEMA_VERSION,
+        forecast_vintage_available=False, real_forecast_steps=0,
+        proxy_forecast_steps=horizon, forecast_switch_time=None,
+        clip_min=C.CLIP_MIN, clip_max=C.CLIP_MAX,
+        quantile_crossing_count_before_fix=0, p50_altered_count=0,
+        p50_altered_max_abs=0.0, clip_changed_count=0,
+        source_max_time={"rt": ASOF},
+    )
+    with pytest.raises(C.DataContractError):
+        evaluate({ASOF: pred}, split, data_dir, forecast_meta={ASOF: meta})

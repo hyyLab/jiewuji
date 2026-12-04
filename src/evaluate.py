@@ -437,16 +437,6 @@ class EvaluateResult:
     forecast_meta: dict[pd.Timestamp, ForecastMeta]
 
 
-def _get_forecast_meta(pred: pd.DataFrame, asof: pd.Timestamp) -> ForecastMeta:
-    # forecast() 同时返回 ForecastMeta；main 将该对象随预测帧传递到 evaluate。
-    meta = pred.attrs.get("forecast_meta")
-    if meta is None or getattr(meta, "asof", None) != asof:
-        raise C.DataContractError(
-            "predictions 缺少对应 ForecastMeta；请由 main 保留 forecast() 的第二返回值"
-        )
-    return meta
-
-
 def _bucket_rows(
     pred: pd.DataFrame, truth: pd.Series
 ) -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -504,6 +494,7 @@ def _evaluate_split(
     split_name: str,
     anchors: list[pd.Timestamp],
     predictions: dict[pd.Timestamp, pd.DataFrame],
+    forecast_meta: dict[pd.Timestamp, ForecastMeta],
     truth_view: EvalTruthView,
 ) -> tuple[SplitMetrics, dict[pd.Timestamp, ForecastMeta], int, int]:
     curves: dict[pd.Timestamp, AnchorCurves] = {}
@@ -521,15 +512,13 @@ def _evaluate_split(
         if pred is None:
             skipped += 1
             continue
-        expected = C.forecast_index(asof, C.DEFAULT_HORIZON_STEPS)
+        meta = forecast_meta[asof]
+        expected = C.forecast_index(asof, meta.horizon_steps)
         if list(pred.columns) != ["p10", "p50", "p90"] or not pred.index.equals(expected):
-            raise C.DataContractError(f"{asof} 的预测列/index 不符合 v1.2")
+            raise C.DataContractError(f"{asof} 的预测列/index 不符合 v1.2.2")
         if pred.isna().any().any() or not np.isfinite(pred.to_numpy()).all():
             raise C.DataContractError(f"{asof} 的预测含 NaN 或 ±inf")
-        meta = _get_forecast_meta(pred, asof)
-        if meta.forecast_start != expected[0] or meta.horizon_steps != len(expected):
-            raise C.DataContractError(f"{asof} 的 ForecastMeta 时间范围与预测不一致")
-        truth = truth_view.truth(asof)
+        truth = truth_view.truth(asof, meta.horizon_steps)
         if not truth.index.equals(pred.index):
             raise C.DataContractError(f"{asof} 的预测与真值 index 不一致")
         missing_truth_count += int(truth.isna().sum())
@@ -626,33 +615,54 @@ def evaluate(
     split: SplitResult,
     data_dir: str,
     decision_modes: tuple[str, ...] = ("p50", "quantile"),
+    *,
+    forecast_meta: dict[pd.Timestamp, ForecastMeta],
 ) -> EvaluateResult:
-    """只评估传入预测；不生成预测、不训练、不拟合评估阈值。"""
+    """只评估传入预测与其显式 ForecastMeta；不生成预测或训练。"""
     if set(decision_modes) != {"p50", "quantile"}:
-        raise C.DataContractError("v1.2 要求同时评估 p50 与 quantile 两种策略")
+        raise C.DataContractError("v1.2.2 要求同时评估 p50 与 quantile 两种策略")
+
+    expected_anchors = set(split.eval_anchors) | set(split.test_anchors)
+    if set(forecast_meta) != set(predictions) or set(predictions) != expected_anchors:
+        raise C.DataContractError(
+            "forecast_meta、predictions 与 eval/test anchors 的 key 集合必须完全一致"
+        )
+    for asof in expected_anchors:
+        pred = predictions[asof]
+        meta = forecast_meta[asof]
+        if not isinstance(pred, pd.DataFrame):
+            raise C.DataContractError(f"{asof} 的预测必须为 DataFrame")
+        if getattr(meta, "asof", None) != asof:
+            raise C.DataContractError(f"{asof} 的 ForecastMeta.asof 与 key 不一致")
+        if getattr(meta, "horizon_steps", None) != len(pred):
+            raise C.DataContractError(f"{asof} 的 ForecastMeta.horizon_steps 与预测长度不一致")
+        expected_index = C.forecast_index(asof, meta.horizon_steps)
+        if not pred.index.equals(expected_index):
+            raise C.DataContractError(f"{asof} 的预测 index 与 forecast_index 不一致")
+        if list(pred.columns) != ["p10", "p50", "p90"]:
+            raise C.DataContractError(f"{asof} 的预测列序必须为 [p10, p50, p90]")
+
     truth_view = EvalTruthView(data_dir)
     by_split: dict[str, SplitMetrics] = {}
-    all_meta: dict[pd.Timestamp, ForecastMeta] = {}
     skipped_total = 0
     missing_total = 0
     for name, anchors in (
         ("eval", split.eval_anchors),
         ("test", split.test_anchors),
     ):
-        metrics, metas, skipped, missing = _evaluate_split(
-            name, anchors, predictions, truth_view
+        metrics, _metas, skipped, missing = _evaluate_split(
+            name, anchors, predictions, forecast_meta, truth_view
         )
         by_split[name] = metrics
-        all_meta.update(metas)
         skipped_total += skipped
         missing_total += missing
-    requested = len(split.eval_anchors) + len(split.test_anchors)
-    valid = len(all_meta)
+    requested = len(expected_anchors)
+    valid = sum(len(metrics.curves) for metrics in by_split.values())
     return EvaluateResult(
         anchor_count=requested,
         valid_anchor_count=valid,
         skipped_anchor_count=skipped_total,
         missing_truth_count=missing_total,
         by_split=by_split,
-        forecast_meta=all_meta,
+        forecast_meta=forecast_meta,
     )

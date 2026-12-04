@@ -272,9 +272,11 @@ def _oracle_window_energy_coefficients() -> tuple[np.ndarray, np.ndarray, float]
     step_limit = power_mw * C.FREQ_DELTA.total_seconds() / 3600.0
     soc = 0.0
     charge_energy = []
+    charge_energy_total = 0.0
     for _ in range(C.CHARGE_WINDOW_STEPS):
         e_grid = min(step_limit, max(0.0, (capacity_mwh - soc) / eta_c))
         soc += eta_c * e_grid
+        charge_energy_total += e_grid
         charge_energy.append(e_grid)
 
     discharge_energy = []
@@ -291,7 +293,7 @@ def _oracle_window_energy_coefficients() -> tuple[np.ndarray, np.ndarray, float]
         )
     charge_array = np.asarray(charge_energy, dtype="float64")
     discharge_array = np.asarray(discharge_energy, dtype="float64")
-    degradation_cost = c_deg * float(charge_array.sum())
+    degradation_cost = c_deg * charge_energy_total
     return charge_array, discharge_array, degradation_cost
 
 
@@ -314,11 +316,15 @@ def select_oracle_windows(
     discharge_ok = ~np.isnan(discharge_windows).any(axis=1)
 
     # 对所有 8 点窗口一次性计算购电成本和售电收入。
+    # 按 settle_daily_trade 的逐点顺序累加，避免 np.sum 的归约顺序改变
+    # 浮点末位，确保非常接近的候选利润仍按原语义比较。
     with np.errstate(invalid="ignore", over="ignore"):
-        charge_cost = np.sum(charge_windows * charge_energy[None, :], axis=1)
-        discharge_revenue = np.sum(
-            discharge_windows * discharge_energy[None, :], axis=1
-        )
+        charge_cost = np.zeros(len(charge_windows), dtype="float64")
+        for step, energy in enumerate(charge_energy):
+            charge_cost += charge_windows[:, step] * energy
+        discharge_revenue = np.zeros(len(discharge_windows), dtype="float64")
+        for step, energy in enumerate(discharge_energy):
+            discharge_revenue += discharge_windows[:, step] * energy
         profits = (
             discharge_revenue[None, :]
             - charge_cost[:, None]

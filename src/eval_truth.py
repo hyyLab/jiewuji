@@ -1,6 +1,8 @@
 """M6 真值视图：独立读取 RT 原始文件，与特征/代理/预测链物理隔离。"""
 from __future__ import annotations
 
+from pathlib import Path
+
 import numpy as np
 import pandas as pd
 
@@ -11,7 +13,8 @@ class EvalTruthView:
     """仅供 evaluate.py 使用；不继承 FeatureView，不暴露历史特征接口。"""
 
     def __init__(self, data_dir: str) -> None:
-        path = C.ROOT / data_dir / C.RT_FILE if not C.Path(data_dir).is_absolute() else C.Path(data_dir) / C.RT_FILE
+        base = Path(data_dir)
+        path = (base if base.is_absolute() else C.ROOT / base) / C.RT_FILE
         if not path.exists():
             raise C.DataContractError(f"评估真值文件不存在: {path}")
         df = pd.read_csv(path)

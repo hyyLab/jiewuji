@@ -1,13 +1,13 @@
-# 统一接口文档 v1.2.1（最终冻结版）
+# 统一接口文档 v1.2.2（最终冻结版）
 
 ```
-文档状态：v1.2.1 冻结。M0–M6 串行开发、模块自测、集成验收的唯一接口依据。
-底稿：v1.2 全文；本版仅落实最终修复清单 F-01~F-13，未改动 M3–M6 任何已有签名。
+文档状态：v1.2.2 冻结。M0–M6 串行开发、模块自测、集成验收的唯一接口依据。
+底稿：v1.2.1（commit 23b79d3）；本版仅补齐 G-1 / G-2 / G-3 三处接口缺口，其余章节、签名、列名、常量、时间边界一律不动。
 效力：未在本文件出现的签名、列名、常量、类型一律不存在；实现者不得自行补全语义。
 运行入口：python -m main
 ```
 
-## 0.0 v1.2 → v1.2.1 变更索引
+## 0.0 v1.2 → v1.2.2 变更索引（F 系列 + G 系列）
 
 | 编号 | 修订章节 | 代码落点 |
 |---|---|---|
@@ -25,7 +25,17 @@
 | F-12 | §4.3 / §4.4 | `tests/test_m0m2.py` 新增 14 组契约反例 |
 | F-13 | §0.6 / §1.6 | `HOLIDAY_UNKNOWN` / `HOLIDAY_FALLBACK_CALENDAR*`；`is_holiday` / `is_makeup_workday` 值域 `{-1,0,1}` |
 
-定稿人裁决（沿用 v1.2，不重开）：D-1 来源集合断言、D-2 `CATEGORICAL_FEATURES`、D-3 门控显式公式、D-4 `published_at<=valid_time` 硬断言、D-5 切换点公式、D-6 `label_index()`、D-7 异常类唯一定义、D-8 `fcst_history()`、D-9 forecasts 越界不 clamp、D-10 文档升版不改签名。
+**v1.2.2 补充（G-1 / G-2 / G-3，均为「已有签名的语义与持久化布局澄清」）**
+
+| 编号 | 提出方 | 修订章节 | 代码落点（三处全部落在 B / C 自有文件，A 零改动） |
+|---|---|---|---|
+| G-1 | B | §0.2 / §1.7 / §3 / D-6 | `src/labels.py` 新增 `LabelView.label_coverage()`；`src/split.py` 仅调用该方法与 `label_index()` |
+| G-2 | B | §1.7 | `src/model.py` 的 `ModelBundle.save/load` 四文件布局与 `metadata.json` 字段清单 |
+| G-3 | C | §1.9 / §2 / §4.6 | `src/evaluate.py` 新增 keyword-only 必填参数 `forecast_meta`；`main.py` 第 7/8 步累积并传入 |
+
+**版本策略（v1.2.2 明确裁决）**：本版未改变任何 SCHEMA、37 列 `FEATURE_COLUMNS`、`config.py` 常量表、时间边界或数值口径，因此 `SCHEMA_VERSION` / `FEATURE_SCHEMA_VERSION` / `CONFIG_VERSION` / `MODEL_VERSION` **四个代码常量一律保持 `1.2.1` 不变**，`src/config.py` 零改动；`ModelBundle.load()` 仍校验 `model_version == "1.2.1"`。函数签名与持久化布局的澄清由文档版本 v1.2.2 承载，不映射到配置常量；v1.2.1 阶段 B 尚未产出任何模型文件，故无旧产物兼容负担。
+
+定稿人裁决（沿用 v1.2，不重开；D-6 / D-11 为本版更新）：D-1 来源集合断言、D-2 `CATEGORICAL_FEATURES`、D-3 门控显式公式、D-4 `published_at<=valid_time` 硬断言、D-5 切换点公式、**D-6 `label_index()` + `label_coverage()`（二者均不返回标签数值）**、D-7 异常类唯一定义、D-8 `fcst_history()`、D-9 forecasts 越界不 clamp、D-10 文档升版不改签名、**D-11（`G-3` 新增）`ForecastMeta` 只经 `forecast_meta` 显式参数传递，拒绝 `DataFrame.attrs`、独立注册表 / 全局变量、返回值带出、以及改 `predictions` 的 value 类型四条替代路径**。
 
 ---
 
@@ -55,7 +65,7 @@ t(h)          = asof + (96 + h) * FREQ ,  h = 1 .. 2880
 | RT / DA / actuals | `datetime <= asof` | T 日及以后全部不可见 |
 | forecasts（真实） | `forecast_start <= valid_time <= forecast_start + 191*FREQ` 且 `published_at <= asof` | 每 `valid_time` 只取已发布的最新一版 |
 | forecast proxy | 仅由 `valid_time <= asof` 的历史数据构造 | 不使用未来实际值 |
-| labels | 训练时读取目标时间真实 RT | 仅 `dataset.py` / `split.py`（限 `label_index`） |
+| labels | 训练时读取目标时间真实 RT | 仅 `dataset.py` / `split.py`（限 `label_index` / `label_coverage`，G-1） |
 | eval truth | 评估时读取目标时间真实 RT | 仅 `evaluate.py` |
 
 硬约束：① 真实 forecast 共 192 点，`h>192` 强制代理；②「有效时间在未来窗口内」不得代替发布时间可见性检查；③ `published_at <= valid_time` 为硬断言（D-4），`published_at <= asof` 是主防线，二者不互相替代；④ 禁止使用后来修订的 forecast 版本。
@@ -341,7 +351,7 @@ def build_features(view: FeatureView, asof: pd.Timestamp, proxies: ProxyBundle,
 - **F-13 节假日**：`chinese_calendar` 版本锁定；调休工作日优先于周末；`is_holiday` / `is_makeup_workday` 值域 `{-1,0,1}`，`-1 = 日历未覆盖`（两者同时为 `-1` 不算冲突）；不支持年份**不抛异常**，改用 `HOLIDAY_FALLBACK_CALENDAR` / `..._PATH`，把**本次 2880 行中实际命中未覆盖的目标日期**（去重升序）记入 `FeatureMeta.holiday_fallback_dates`，`holiday_calendar_coverage` 填已覆盖与 fallback 覆盖的并集边界（全未覆盖填 `None`）；`CATEGORICAL_FEATURES` 必须传给 LGB（D-2）。
 - `fcst_missing_mask` 单列 = `proxies.fcst_missing_mask_compressed`；`season` / `h_bucket` 整数编码；`h_days=(h-1)//96+1`。
 
-### 1.7 M4（签名不变）
+### 1.7 M4（G-1 / G-2 修订）
 
 ```python
 # src/labels.py
@@ -350,6 +360,7 @@ class LabelView:
     def __init__(self, data_dir: str) -> None: ...
     def labels(self, asof: pd.Timestamp, horizon_steps: int = 2880) -> pd.Series: ...
     def label_index(self, asof: pd.Timestamp, horizon_steps: int = 2880) -> pd.DatetimeIndex: ...
+    def label_coverage(self) -> tuple[pd.Timestamp, pd.Timestamp]: ...   # [新] G-1
 
 # src/split.py
 @dataclass
@@ -398,7 +409,71 @@ class ModelBundle:
 def train(data_dir: str, split: SplitResult, model_dir: str = str(MODEL_DIR)) -> ModelBundle: ...
 ```
 
-规则不变：purge 唯一由 `make_split()` 执行，`label_end(a) = a + 2976*FREQ`，`train_label_end_max < min(eval_anchor.asof)` 与 `max(label_end(eval)) < min(test_anchor.asof)` 均严格小于；eval/test 锚点默认 ≥31 天；`split.py` 只调 `LabelView.label_index()`（D-6）；`TrainingSet` 用 `RangeIndex` + 纯位置拼接；`QuantileLGB` 三模型 pinball、`categorical_feature=CATEGORICAL_FEATURES`、只喂 mask=True 且 y 有限的样本；`ModelBundle` 原子保存 + 版本校验。
+#### G-1：`LabelView.label_coverage()` 语义（冻结）
+
+```python
+def label_coverage(self) -> tuple[pd.Timestamp, pd.Timestamp]: ...
+```
+
+- 返回 `(first_label_time, last_label_time)`，均为 `pd.Timestamp`、`tz=Asia/Shanghai`、15 min 对齐、`first <= last`，表示 `target_rt_price.csv` 中**存在索引行**的时间闭区间端点。
+- **只返回两个时间标量，不返回任何价格数值、Series 或 DataFrame**；因此不违反 D-6「`split.py` 不得读取标签数值」。
+- 构造时按 §0.3 的 `C.parse_table` / `C.validate_table` 校验 RT 表后取 `datetime` 列的 `min()` / `max()`；**价格 NaN 行仍算存在索引行**，不影响边界。因 §0.3 保证唯一 datetime 序列相邻差 `== FREQ`，闭区间内每个 15 min 网格点均有索引行；中间空洞在构造期已被 `validate_table` 判为契约违规，本方法不另行报告。
+- 文件为空或契约校验失败 → 抛 `LabelAccessError`（`RuntimeError` 子类）；不得静默返回 `(NaT, NaT)`。
+- **`make_split()` 的唯一合规用法**（锚点生成主体仍是 `split.py`，不新增 config 业务函数、不重开「`make_split()` 为唯一锚点切分与 purge 执行主体」的裁决）：
+  ```
+  first, last = LabelView(data_dir).label_coverage()
+  候选 asof：自然日 23:45，间隔 anchor_step_days，升序，且满足
+             asof >= first  AND  asof + PURGE_LABEL_END_STEPS * FREQ <= last
+  逐个再调 label_index(asof, horizon_steps) 确认 2880 点索引覆盖（NaN 允许）
+  ```
+- **明确禁止**：`split.py` 直接读 RT CSV；访问 `LabelView._df` 等私有字段；调用 `LabelView.labels()`；借 `FeatureView` 绕过（FeatureView 按 asof 物理切片，看不到未来标签）。
+- **明确不新增** `MIN_HISTORY_DAYS` 之类早期锚点过滤常量：历史窗口不足不构成锚点剔除理由，按 M2 的 `fallback_used=True` 与 M3 的 NaN 传播契约处理（F-12 反例已测），本版不重开架构。
+- §3 依赖表同步放宽为「`split.py` 可调用 `label_index()` 与 `label_coverage()`，仍不得调用 `labels()`」。
+
+#### G-2：`ModelBundle` 磁盘布局（冻结）
+
+一个 bundle 目录内**恰好 4 个文件**，文件名逐字固定，禁止增加任何第五个文件：
+
+```
+<model_dir>/
+  p10.txt          # LightGBM Booster 原生文本，quantile alpha=0.1
+  p50.txt          # LightGBM Booster 原生文本，quantile alpha=0.5
+  p90.txt          # LightGBM Booster 原生文本，quantile alpha=0.9
+  metadata.json    # UTF-8 JSON，字段见下表
+```
+
+- 三个 `.txt` 由 `QuantileLGB.save(path)` 各自写入（`Booster.save_model()` 原生文本，无额外包装），`QuantileLGB.load(path)` 各自读回；**不得把元数据写进 `.txt`，不得用 pickle / joblib 替代**。
+- `metadata.json`（`json.dump(..., ensure_ascii=False, sort_keys=True, indent=2)`）必填字段：
+
+| 字段 | 类型 | 取值 |
+|---|---|---|
+| `model_version` | str | `config.MODEL_VERSION` |
+| `data_schema_version` | str | `config.SCHEMA_VERSION` |
+| `feature_schema_version` | str | `config.FEATURE_SCHEMA_VERSION` |
+| `config_version` | str | `config.CONFIG_VERSION` |
+| `feature_columns` | list[str] | `list(FEATURE_COLUMNS)`，37 项，**顺序敏感** |
+| `categorical_features` | list[str] | `list(CATEGORICAL_FEATURES)` |
+| `quantiles` | dict | `{"p10": 0.1, "p50": 0.5, "p90": 0.9}` |
+| `lgb_params` | dict | `config.LGB_PARAMS` 快照（基础参数；三个 alpha 由 `quantiles` 记录） |
+| `model_files` | dict | `{"p10": "p10.txt", "p50": "p50.txt", "p90": "p90.txt"}` |
+| `trained_asof_max` | str | ISO 8601，带 `+08:00` 偏移 |
+| `trained_label_end_max` | str | ISO 8601，带 `+08:00` 偏移 |
+| `random_state` | int | `config.RANDOM_STATE` |
+| `saved_at` | str | ISO 8601，带 `+08:00` 偏移 |
+
+- 时间戳序列化统一 `ts.isoformat()`；反序列化 `pd.Timestamp(s)` 后必须 tz-aware 且 `tz_convert(TZ)`，naive 字符串抛 `ModelContractError`。`trained_label_end_max` 是 `forecast()` 训练边界断言（P2-3）的唯一读取来源。
+- **原子保存**：在目标目录同父目录下建 `.{name}.tmp-{uuid}` 临时目录 → 写满 4 文件 → 逐文件 flush + fsync → 若目标已存在先 `os.replace(target, target + ".bak")` → `os.replace(tmp, target)` → 删除 `.bak`。任一步异常须清理临时目录、并在已移走时把 `.bak` 还原，**原目录保持不变，绝不出现只写入一部分的 bundle**。`save()` 返回 `str(model_dir)`。
+- **`ModelBundle.load()` 校验顺序**（任一步失败抛 `ModelContractError`，禁止静默加载）：
+  1. 目录存在且 4 个文件齐备；
+  2. `metadata.json` 可解析、必填字段齐备、时间戳 tz-aware；
+  3. 四个版本号逐字等于当前 `config` 对应常量；
+  4. `feature_columns == list(FEATURE_COLUMNS)`（顺序敏感）；
+  5. `model_files` 的值恰好为三个固定文件名；
+  6. 三个 `.txt` 均可由 `lightgbm.Booster(model_file=...)` 加载，且各自 `num_feature() == 37`、列顺序与 metadata 一致；
+  7. 用 metadata 回填 `ModelBundle` 全部字段并返回。
+- 禁止加载缺少 `metadata.json` 的旧目录；禁止从 `DataFrame.attrs`、环境变量、模块级字典读取元信息。
+
+规则不变：purge 唯一由 `make_split()` 执行，`label_end(a) = a + 2976*FREQ`，`train_label_end_max < min(eval_anchor.asof)` 与 `max(label_end(eval)) < min(test_anchor.asof)` 均严格小于；eval/test 锚点默认 ≥31 天；`split.py` 只调 `LabelView.label_index()` 与 `LabelView.label_coverage()`（D-6 / G-1）；`TrainingSet` 用 `RangeIndex` + 纯位置拼接；`QuantileLGB` 三模型 pinball、`categorical_feature=CATEGORICAL_FEATURES`、只喂 mask=True 且 y 有限的样本；`ModelBundle` 按 G-2 四文件布局原子保存 + 逐项版本校验。
 
 ### 1.8 M5 `src/forecast.py`（签名不变）
 
@@ -423,7 +498,7 @@ def forecast(asof: pd.Timestamp, bundle: ModelBundle, data_dir: str = str(DATA_D
 
 规则不变：起始断言 `asof > bundle.trained_label_end_max`（P2-3）；保 P50 原值的夹逼修复；clip 只改最终预测；`pred` 固定 `["p10","p50","p90"]`、无 NaN/±inf、单调；`source_max_time` 唯一来自 `FeatureResult.meta`；`forecast_switch_time` 来自 `ProxyBundle`。
 
-### 1.9 M6（签名不变）
+### 1.9 M6（G-3 修订）
 
 ```python
 # src/eval_truth.py
@@ -447,11 +522,25 @@ def aggregate_capture(results: list[CaptureResult]) -> CaptureResult: ...
 @dataclass class SplitMetrics: ...
 @dataclass class EvaluateResult: ...       # 含 by_split，无 plot_path
 def evaluate(predictions: dict[pd.Timestamp, pd.DataFrame], split: SplitResult,
-             data_dir: str, decision_modes: tuple[str, ...] = ("p50","quantile")) -> EvaluateResult: ...
+             data_dir: str, decision_modes: tuple[str, ...] = ("p50","quantile"),
+             *, forecast_meta: dict[pd.Timestamp, ForecastMeta]) -> EvaluateResult: ...   # [新] G-3
 
 # src/plotting.py
 def plot_anchors(result: EvaluateResult, out_path: str) -> str: ...
 ```
+
+#### G-3：`ForecastMeta` 传递通道（冻结）
+
+`forecast_meta` 为 **keyword-only、必填、无默认值**；保留原四个参数的位置与默认值，`main.py` 与测试只需追加一次关键字传参，`predictions` 的类型契约不变。
+
+- **唯一来源**：`forecast()` 返回的 `ForecastMeta`。`evaluate()` **不得调用 `forecast()` 重新生成**（§3 ③ / P2-4），不得从 `audit_full()`、环境变量、模块级注册表、`DataFrame.attrs` 或 `predictions` 的 value 隐式取回。`evaluate.py` 对 `forecast.py` 的依赖仍严格限定为「仅类型导入 `ForecastMeta`」。
+- **入口断言**（任一失败抛 `DataContractError`，禁止静默丢弃或补默认 meta）：
+  1. `set(forecast_meta) == set(predictions) == set(split.eval_anchors) | set(split.test_anchors)`；
+  2. 每个 `meta.asof == key`；`meta.horizon_steps == len(predictions[key])`；
+  3. `predictions[key].index.equals(forecast_index(key, meta.horizon_steps))`；
+  4. `predictions[key].columns == ["p10","p50","p90"]`。
+- **回填链路**：`EvaluateResult.forecast_meta` 直接由入参回填（不是 evaluate 重新生成）；`SplitMetrics.curves[asof].meta` 取 `forecast_meta[asof]`；`plot_anchors` 的切换点标注仍只来自该 meta 的 `forecast_switch_time`（§1.9 图表规则），不另开通道。
+- **`main.py` 配合**（§4.6）：第 7 步逐锚点 `pred, meta = forecast(asof, bundle, data_dir)` 后同时写 `predictions[asof] = pred` 与 `forecast_meta[asof] = meta`；第 8 步 `evaluate(predictions, split, data_dir, forecast_meta=forecast_meta)`，`decision_modes` 保持默认。C 侧除 F-08 一行外新增这两处累积 + 一次传参，**不改任何其他模块签名**。
 
 规则不变：SOC 电网侧方程 `SOC_{t+1}=SOC_t+η_c·E_c,grid−E_d,grid/η_d`；门控 `Spread = η_cη_d·P̄_dis − P̄_chg − C_DEG_PER_CHG_MWH > 0`；负价带符号；`oracle_same_rule` 不称理论上限；capture 分子分母同批 eligible 日；eval/test 分开报；画图只消费 `by_split[*].curves`，切换点只来自 meta，无 vintage 时标「全 horizon 使用代理」。
 
@@ -463,7 +552,7 @@ def plot_anchors(result: EvaluateResult, out_path: str) -> str: ...
 2. **M1**：`audit_asof()` 只进训练/预测前质检；契约校验在截断前全表执行，D-4 违例进 `schema_errors`；`audit_full()` 物理位于 `scripts/`，`main.py` 亦不得导入。
 3. **M2**：所有模板 / 漂移 / 限幅参数仅由 `<= asof` 数据计算；`ProxyMeta.fit_end <= asof`；`build_proxy_bundle()` 是 M3 获取代理的唯一通道；`real` 入口断言不得绕过。
 4. **M3**：输出 `FeatureResult`；历史信息集固定 asof；37 列顺序冻结；节假日历未覆盖填 `-1`；元数据走 `FeatureMeta`。
-5. **M4**：锚点只来自 `SplitResult`；标签只经 `labels.py`；`RangeIndex` + 位置断言；三模型 + `ModelBundle` 版本齐备。
+5. **M4**：锚点只来自 `SplitResult`；标签只经 `labels.py`；`split.py` 只取 `label_index()` / `label_coverage()` 两个非数值接口（G-1）；`RangeIndex` + 位置断言；三模型 + `ModelBundle` 按 G-2 四文件布局保存并校验。
 6. **M5**：训练边界断言；保 P50 夹逼；clip 不改标签；输出 `(pred, ForecastMeta)`。
 7. **M6**：`oracle_same_rule` 口径声明；eval/test 分开；画图只消费 `AnchorCurves`。
 8. 所有模块不得通过全局变量共享预测数据、标签或 View 对象；不得 import 其他模块下划线开头的内部函数。
@@ -478,7 +567,7 @@ def plot_anchors(result: EvaluateResult, out_path: str) -> str: ...
 | `views.py` / `audit.py` / `labels.py` / `eval_truth.py` | `config.py` |
 | `proxies.py` | `config.py`, `views.py` |
 | `features.py` | `config.py`, `views.py`, `proxies.py` |
-| `split.py` | `config.py`, `views.py`, `labels.py`（仅 `label_index()`，D-6） |
+| `split.py` | `config.py`, `views.py`, `labels.py`（仅 `label_index()` / `label_coverage()`，D-6 / G-1） |
 | `dataset.py` | `config.py`, `views.py`, `proxies.py`, `features.py`, `labels.py`, `split.py` |
 | `model.py` | `config.py`, `features.py`, `dataset.py`, `split.py` |
 | `forecast.py` | `config.py`, `views.py`, `proxies.py`, `features.py`, `model.py` |
@@ -488,7 +577,7 @@ def plot_anchors(result: EvaluateResult, out_path: str) -> str: ...
 | `scripts/audit_full.py` | `src.config`, `src.audit.FullAuditResult` |
 | `tests/fixtures.py` | `src.config`（F-10 同源） |
 
-CI 静态检查（失败即阻断）：① `features/proxies/forecast` 依赖闭包不含 `labels.py`；② `features/proxies/dataset/forecast` 不含 `eval_truth.py`；③ `evaluate.py` 不得调用 `LabelView` / `forecast()`；④ `audit_full` 不进入 M2–M5 **及 `main.py`**；⑤ `features.py` 不得直接读 CSV；⑥ `split.py` 不得引用 `LabelView.labels()`；⑦ `forecast.py` 不得现场训练；⑧ 只允许 import 本文档列出的公开符号。
+CI 静态检查（失败即阻断）：① `features/proxies/forecast` 依赖闭包不含 `labels.py`；② `features/proxies/dataset/forecast` 不含 `eval_truth.py`；③ `evaluate.py` 不得调用 `LabelView` / `forecast()`；④ `audit_full` 不进入 M2–M5 **及 `main.py`**；⑤ `features.py` 不得直接读 CSV；⑥ `split.py` 不得引用 `LabelView.labels()`、不得读 RT CSV、不得访问 `LabelView` 私有字段（G-1）；⑦ `forecast.py` 不得现场训练；⑧ 只允许 import 本文档列出的公开符号；⑨ `main.py` 第 8 步必须显式传 `forecast_meta`，`evaluate.py` 不得调用 `forecast()` 或读 `DataFrame.attrs`（G-3）。
 
 ---
 
@@ -531,33 +620,46 @@ def validate_schema(data_dir: str) -> list[str]: ...
 | M1 | 缺失率、重复时间、间隔异常、顺序违例、多版本计数、字段缺失、`fit_end <= asof`、D-4 进 `schema_errors` |
 | M2 | DA 代理、forecast 代理、真实/代理切换、0 行 real 切换点、整行回退、无 vintage 降级、real 入口断言、历史为空传播 |
 | M3–M6 | 同 v1.2（37 列列序、purge、SOC、保 P50 夹逼、capture 分母、多锚点图） |
+| G-1 | `label_coverage()` 端点 tz/网格/顺序正确；`make_split()` 仅凭该方法 + `label_index()` 生成的锚点满足 `asof + 2976*FREQ <= last`；读 CSV / 访问私有字段被 CI 拦截 |
+| G-2 | 四文件齐备、`metadata.json` 字段完整、缺任一文件或版本不匹配时 `load()` 抛错、save→load 往返后 `trained_label_end_max` 可被 `forecast()` 消费、中断写入不产生半份 bundle |
+| G-3 | 缺 `forecast_meta` 时调用签名报错；key 集合不一致 / `meta.asof` 不匹配 / 预测 index 不一致均抛 `DataContractError`；`EvaluateResult.forecast_meta` 与 `curves[*].meta` 逐锚点同源 |
 
 ### 4.4 发布阻断防泄漏测试（17 项，同 v1.2；另加 F-01~F-13 契约反例）
 
-原 17 项不变（越界抛错、vintage 过滤、修改未来数据特征值不变、`h>192` 无真实标记、`make_split` purge、依赖闭包、历史来源时间、D-4 硬断言、`forecast` 训练边界）。新增反例：vintage disable 不读真实 forecast；同一 `valid_time` 多版本可见性边界；单列缺失整行回退；RT 历史不足缺失传播；乱序/非网格；audit↔View 一致性；`policy=require` 缺列双抛；0 行 real 切换点；缓存命中；`validate_schema` 覆盖全部契约项。
+原 17 项不变（越界抛错、vintage 过滤、修改未来数据特征值不变、`h>192` 无真实标记、`make_split` purge、依赖闭包、历史来源时间、D-4 硬断言、`forecast` 训练边界）。新增反例：vintage disable 不读真实 forecast；同一 `valid_time` 多版本可见性边界；单列缺失整行回退；RT 历史不足缺失传播；乱序/非网格；audit↔View 一致性；`policy=require` 缺列双抛；0 行 real 切换点；缓存命中；`validate_schema` 覆盖全部契约项。v1.2.2 另加 3 项：`forecast_meta` 缺传被 `main.py` 入口阻断；修改 `ForecastMeta.forecast_switch_time` 后图上标注同步变化（证明未走行号猜测）；删除 `metadata.json` 后 `ModelBundle.load()` 拒绝加载。
 
 ### 4.5 `requirements.txt`
 
 锁定同一份：Python 3.11、pandas、numpy、lightgbm、scikit-learn、chinese-calendar、matplotlib、pytest。
 
-### 4.6 `main.py` 唯一编排（F-08 唯一 C 侧改动）
+### 4.6 `main.py` 唯一编排（F-08 / G-3 两处 C 侧改动）
 
 ```
-1 读取配置、检查数据
-2 audit_asof(data_dir, asof) / 数据契约检查
-  -> if audit.schema_errors: raise DataContractError(...)   # [新] F-08，一行，不改任何签名
-3 make_split     4 train     5 ModelBundle.save     6 ModelBundle.load
-7 对 eval/test 锚点逐个 forecast     8 evaluate     9 plot_anchors
+1  读取配置、检查数据
+2  audit_asof(data_dir, asof) / 数据契约检查
+   -> if audit.schema_errors: raise DataContractError(...)   # F-08，一行
+3  make_split
+4  train
+5  ModelBundle.save        # 按 G-2 写四文件
+6  ModelBundle.load        # 按 G-2 逐项校验；以下预测必须使用重新加载的 bundle
+7  predictions, forecast_meta = {}, {}
+   for asof in split.eval_anchors + split.test_anchors:
+       pred, meta = forecast(asof, bundle, data_dir)        # G-3：meta 不丢弃
+       predictions[asof] = pred
+       forecast_meta[asof] = meta
+8  evaluate(predictions, split, data_dir,
+           forecast_meta=forecast_meta)                    # G-3：keyword-only 必填
+9  plot_anchors
 10 输出报告与模型元信息
 ```
 
-训练先于预测；预测使用已保存并重新加载的 `ModelBundle`；评估只消费预测结果和 `EvalTruthView`；`main.py` 不实现特征、代理、模型或结算逻辑，不直接读 CSV，不导入 `audit_full`。
+训练先于预测；预测使用已保存并重新加载的 `ModelBundle`；评估只消费预测结果、`forecast_meta` 与 `EvalTruthView`；`main.py` 不实现特征、代理、模型或结算逻辑，不直接读 CSV，不导入 `audit_full`，不缓存 `ForecastMeta` 到模块级全局字典。`forecast_meta` 的 key 集合由 `evaluate()` 在入口按 §1.9 G-3 断言，不在 `main.py` 内另行补默认值。
 
 ---
 
 ## 5 冻结规则
 
-v1.2.1 冻结后：不允许私自增删参数、改变返回类型、改变列名或列序、改变时间边界、绕过 M0 / 标签隔离 / purge、改变储能结算口径、通过模块内部 import 绕开公开接口。
+v1.2.2 冻结后：不允许私自增删参数、改变返回类型、改变列名或列序、改变时间边界、绕过 M0 / 标签隔离 / purge、改变储能结算口径、通过模块内部 import 绕开公开接口。
 
 确需修改：① 提出变更项；② 说明受影响模块；③ 升级文档版本；④ 更新共享 fixture 与契约测试；⑤ 三位实现者确认后合并。
 
@@ -565,7 +667,7 @@ v1.2.1 冻结后：不允许私自增删参数、改变返回类型、改变列�
 
 ---
 
-## 6 实现者 A 开工确认清单（v1.2.1 全部落实声明）
+## 6 实现者 A 开工确认清单（v1.2.2 全部落实声明）
 
 | # | 放行条件 | 落实位置 | 状态 |
 |---|---|---|---|
@@ -577,6 +679,9 @@ v1.2.1 冻结后：不允许私自增删参数、改变返回类型、改变列�
 | 6 | P0-5 储能门控/结算统一 `η_cη_d` 与单一 `c_deg_per_chg_mwh` | §0.6 / §1.9 / D-3 | 已落实 |
 | 7 | P2-1/P2-3 物理切片 + `forecast()` 训练边界断言 | §1.3 / §1.8 | 已落实 |
 | 8 | F-01~F-13 共 13 项修复（B/C 两轮审查 + 自查） | §0.0 变更索引 | 已落实，M0–M2 自测 28 passed |
+| 9 | G-1 `LabelView.label_coverage()` | §1.7 / §3 / D-6 | 已裁决，A 零改动，B 在 `labels.py` / `split.py` 实现 |
+| 10 | G-2 `ModelBundle` 四文件布局与 `metadata.json` | §1.7 | 已裁决，A 零改动，B 在 `model.py` 实现 |
+| 11 | G-3 `evaluate(..., *, forecast_meta)` + `main.py` 累积传参 | §1.9 / §4.6 / D-11 | 已裁决，A 零改动，C 在 `evaluate.py` / `main.py` 实现 |
 
 A 另确认：`ACTUALS_COLS` 8 列、`FCST_COLS` 6 列；历史可见最晚 = `asof`；`forecast_index()[0] = asof+97*FREQ`；无 vintage 不猜测发布时间；节假日常量由 A 在 `config.py` 提供，B 只消费不写入。
 
@@ -591,6 +696,6 @@ A 另确认：`ACTUALS_COLS` 8 列、`FCST_COLS` 6 列；历史可见最晚 = `a
 | 一 | A（M0+M1+M2） | `src/config.py`、`views.py`、`audit.py`、`proxies.py`、`scripts/audit_full.py`、`tests/fixtures.py`、`tests/test_m0m2.py`、`docs/interface-v1.2.md` | B/C 拿到 config + View + `ProxyBundle` 完整签名即可并行编码 |
 | 二 | B（M3+M4） | `features.py`、`labels.py`、`split.py`、`dataset.py`、`model.py` | C 拿到 `ModelBundle` / `FEATURE_COLUMNS` / `train()` |
 | 三 | C（M5+M6+入口） | `eval_truth.py`、`forecast.py`、`evaluate.py`、`plotting.py`、`main.py` | 集成 |
-| 四 | 三方 | `python -m main` 全链路 + 17 项防泄漏测试 + F-01~F-13 契约反例全绿 | 交付 |
+| 四 | 三方 | `python -m main` 全链路 + 17 项防泄漏测试 + F-01~F-13 / G-1~G-3 契约反例全绿 | 交付 |
 
-硬规则：任何模块不得以临时修改其他模块签名的方式解决集成问题；A 不得修改 `features.py`/`dataset.py`/`model.py`/`forecast.py`/`evaluate.py`；B 不得修改 `views.py`/`proxies.py`/`forecast.py`/`evaluate.py`/`eval_truth.py`/`config.py`；C 不得修改 A、B 的任何文件，仅按 §4.6 在 `main.py` 加 F-08 一行。
+硬规则：任何模块不得以临时修改其他模块签名的方式解决集成问题；A 不得修改 `features.py`/`dataset.py`/`model.py`/`forecast.py`/`evaluate.py`；B 不得修改 `views.py`/`proxies.py`/`forecast.py`/`evaluate.py`/`eval_truth.py`/`config.py`；C 不得修改 A、B 的任何文件，仅按 §4.6 在 `main.py` 落 F-08 一行与 G-3 的 `forecast_meta` 累积/传参。**v1.2.2 的三处缺口全部由 B / C 在其自有文件内实现，A 的 `src/config.py` 及其余 A 侧文件零改动、四个版本号保持 `1.2.1`。**

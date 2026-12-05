@@ -283,6 +283,40 @@ class ModelBundle:
         )
 
 
+def _save_seasonal_climatology(training: TrainingSet, model_dir: str) -> str:
+    """M7 后处理层资产：从训练标签统计 (month, slot) 气候态表并写兄弟目录。
+
+    只依赖训练标签（LabelView 信息集），不读任何评估真值；写入
+    <model_dir>_post/climatology.csv，不影响 G-2 四文件 bundle 布局。
+    消费方为 src/postprocess.apply_seasonal_layer（main 编排时加载）。
+    """
+    if not C.SEASONAL_LAYER_ENABLED:
+        return ""
+    yv = training.y.to_numpy(dtype="float64")
+    months = pd.DatetimeIndex(training.target_time.to_numpy()).month
+    slot = np.arange(len(yv)) % C.STEPS_PER_DAY
+    rows = []
+    for m in range(1, 13):
+        for s in range(C.STEPS_PER_DAY):
+            sel = (months == m) & (slot == s) & np.isfinite(yv)
+            n = int(sel.sum())
+            if n < C.SEASONAL_MIN_CELL_SAMPLES:
+                continue
+            rows.append({
+                "month": m, "slot": s,
+                "median": float(np.median(yv[sel])),
+                "collapse_rate": float((yv[sel] < 0).mean()),
+                "n": n,
+            })
+    table = pd.DataFrame(rows, columns=list(C.CLIMATOLOGY_COLUMNS))
+    from pathlib import Path as _Path
+    root = _Path(model_dir)
+    target = root.parent / f"{root.name}{C.POSTPROCESS_DIR_SUFFIX}" / "climatology.csv"
+    target.parent.mkdir(parents=True, exist_ok=True)
+    table.to_csv(target, index=False)
+    return str(target)
+
+
 def train(data_dir: str, split: SplitResult,
           model_dir: str = str(C.MODEL_DIR)) -> ModelBundle:
     training: TrainingSet = build_training_set(data_dir, split)
@@ -303,4 +337,5 @@ def train(data_dir: str, split: SplitResult,
         config_version=C.CONFIG_VERSION, model_version=C.MODEL_VERSION,
     )
     bundle.save(model_dir)
+    _save_seasonal_climatology(training, model_dir)
     return bundle

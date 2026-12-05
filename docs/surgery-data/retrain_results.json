@@ -1,0 +1,524 @@
+{
+  "k=1基线": {
+    "eval": {
+      "overall_mae": 114.94,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 80.16,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 115.32,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 112.24,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 118.92,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.7132,
+      "capture_quantile": 0.102,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 150.38,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 87.47,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 165.35,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 153.56,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 146.88,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.6183,
+      "capture_quantile": 0.05,
+      "trade_rate": 1.0
+    }
+  },
+  "全局过采样k=2": {
+    "eval": {
+      "overall_mae": 111.99,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 87.32,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 111.21,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 109.14,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 115.77,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.7007,
+      "capture_quantile": 0.139,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 153.2,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 94.42,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 164.76,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 156.27,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 150.87,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.5957,
+      "capture_quantile": 0.0181,
+      "trade_rate": 1.0
+    }
+  },
+  "全局过采样k=3": {
+    "eval": {
+      "overall_mae": 111.96,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 88.93,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 110.73,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 111.19,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 114.71,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.6976,
+      "capture_quantile": 0.0821,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 159.62,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 117.07,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 170.48,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 161.69,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 157.01,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.5912,
+      "capture_quantile": 0.0,
+      "trade_rate": 1.0
+    }
+  },
+  "全局过采样k=4": {
+    "eval": {
+      "overall_mae": 130.07,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 104.99,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 125.73,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 131.03,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 133.41,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.6751,
+      "capture_quantile": 0.167,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 171.93,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 161.13,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 176.05,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 173.22,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 170.3,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.6013,
+      "capture_quantile": 0.0077,
+      "trade_rate": 1.0
+    }
+  },
+  "全局过采样k=6": {
+    "eval": {
+      "overall_mae": 158.21,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 136.64,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 155.94,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 162.88,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 158.42,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.6972,
+      "capture_quantile": 0.0,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 194.05,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 198.26,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 191.35,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 193.82,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 194.97,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.5941,
+      "capture_quantile": 0.0,
+      "trade_rate": 1.0
+    }
+  },
+  "正午过采样k=3": {
+    "eval": {
+      "overall_mae": 115.67,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 82.12,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 113.83,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 113.53,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 120.22,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.6953,
+      "capture_quantile": 0.1953,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 151.51,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 87.62,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 164.64,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 153.71,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 149.35,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.6416,
+      "capture_quantile": 0.125,
+      "trade_rate": 1.0
+    }
+  },
+  "正午过采样k=6": {
+    "eval": {
+      "overall_mae": 113.33,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 81.7,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 112.21,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 111.85,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 117.08,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.7068,
+      "capture_quantile": 0.4735,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 151.9,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 89.8,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 167.13,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 153.63,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 149.02,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.6116,
+      "capture_quantile": 0.1206,
+      "trade_rate": 1.0
+    }
+  },
+  "容量:leaves63-leaf50": {
+    "eval": {
+      "overall_mae": 114.36,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 85.66,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 114.77,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 111.85,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 117.76,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.6974,
+      "capture_quantile": 0.2152,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 150.92,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 90.54,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 165.95,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 153.61,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 147.5,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.6207,
+      "capture_quantile": 0.0613,
+      "trade_rate": 1.0
+    }
+  },
+  "容量:400轮": {
+    "eval": {
+      "overall_mae": 112.82,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 80.6,
+          "observed_points": 480
+        },
+        {
+          "bucket": 2,
+          "mae": 114.99,
+          "observed_points": 2689
+        },
+        {
+          "bucket": 3,
+          "mae": 110.9,
+          "observed_points": 3264
+        },
+        {
+          "bucket": 4,
+          "mae": 115.41,
+          "observed_points": 6144
+        }
+      ],
+      "capture_p50": 0.7206,
+      "capture_quantile": 0.231,
+      "trade_rate": 1.0
+    },
+    "test": {
+      "overall_mae": 151.56,
+      "buckets": [
+        {
+          "bucket": 1,
+          "mae": 92.61,
+          "observed_points": 960
+        },
+        {
+          "bucket": 2,
+          "mae": 166.92,
+          "observed_points": 5760
+        },
+        {
+          "bucket": 3,
+          "mae": 153.63,
+          "observed_points": 7680
+        },
+        {
+          "bucket": 4,
+          "mae": 148.24,
+          "observed_points": 14400
+        }
+      ],
+      "capture_p50": 0.6264,
+      "capture_quantile": 0.1691,
+      "trade_rate": 1.0
+    }
+  }
+}

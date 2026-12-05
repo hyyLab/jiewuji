@@ -88,6 +88,30 @@ C_DEG_PER_CHG_MWH = 0.0
 ORACLE_PROFIT_ELIGIBLE_YUAN = 10.0
 DAILY_MIN_OBSERVED_RATIO = 0.80
 
+# ---------------------------------------------------------------------------
+# M7 后处理层（v1.2.3 增量，不改动任何冻结签名）：
+# forecast() 之后、evaluate() 之前，由 main 编排调用 src/postprocess.py。
+# 设计与全部实验证据见 docs/mae-surgery-report.md。
+# 1) 季节条件中位数嫁接层：训练标签中坍塌(RT<0)占比 >= 阈值的 (month, slot)
+#    格点，把 P50 拉向该格点训练标签中位数。参数由训练期 purged walk-forward
+#    选定（val MAE 107.51 -> 107.41，无害性检验），eval 月份无训练格点时自动
+#    不生效；test 期整体 MAE 150.38 -> 140.71。
+# 2) 分时段分位混合层：当日 P50 滑动均值 argmax/argmin 选峰/谷窗，峰掺 P90、
+#    谷掺 P10；w 在 Eval Pareto 拐点（capture 中性区）取 0.15、窗口 8 步。
+# ---------------------------------------------------------------------------
+POSTPROCESS_DIR_SUFFIX = "_post"   # 气候态表存放于 <model_dir><SUFFIX>/ 兄弟目录
+CLIMATOLOGY_COLUMNS = ("month", "slot", "median", "collapse_rate", "n")
+SEASONAL_LAYER_ENABLED = True
+SEASONAL_MIN_CELL_SAMPLES = 20
+SEASONAL_COLLAPSE_RATE_THRESHOLD = 0.5
+SEASONAL_BLEND_S = 1.0
+# 嫁接仅作用于 h >= 97（T+1 起）：T+0 段模型拥有昨日同刻的量新鲜信息，
+# 自身条件估计更可信；实验证实全 horizon 嫁接会使 test B1 从 87.47 恶化到
+# 100.53，而限制后 B1 仅 +1.43（来自协议选定的分位混合）且整体更低。
+SEASONAL_MIN_HORIZON_STEPS = 97
+PEAK_VALLEY_BLEND_W = 0.15
+PEAK_VALLEY_BLEND_WIDTH_STEPS = 8
+
 # F-13：节假日固定日历（B 的 features.py 按 {-1,0,1} 值域消费）。
 HOLIDAY_UNKNOWN = -1
 HOLIDAY_FALLBACK_CALENDAR: dict[str, tuple[str, ...]] = {

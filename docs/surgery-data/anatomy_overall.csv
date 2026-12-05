@@ -1,0 +1,9 @@
+split,kind,overall_mae_weighted
+eval,lag96,145.85
+eval,model,114.94
+eval,roll7d,141.81
+eval,tpl_q50,129.28
+test,lag96,207.46
+test,model,150.38
+test,roll7d,202.43
+test,tpl_q50,154.32

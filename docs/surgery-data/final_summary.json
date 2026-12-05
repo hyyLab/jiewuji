@@ -1,0 +1,64 @@
+{
+  "gamma": 0.0,
+  "width": 8,
+  "w": 0.15,
+  "seasonal_min_h": 97,
+  "eval": {
+    "overall_mae": 114.61,
+    "buckets": [
+      {
+        "bucket": 1,
+        "mae": 79.02,
+        "observed_points": 480
+      },
+      {
+        "bucket": 2,
+        "mae": 114.66,
+        "observed_points": 2689
+      },
+      {
+        "bucket": 3,
+        "mae": 111.69,
+        "observed_points": 3264
+      },
+      {
+        "bucket": 4,
+        "mae": 118.91,
+        "observed_points": 6144
+      }
+    ],
+    "capture_p50": 0.713,
+    "capture_quantile": 0.102,
+    "trade_rate": 1.0
+  },
+  "test": {
+    "overall_mae": 140.48,
+    "buckets": [
+      {
+        "bucket": 1,
+        "mae": 88.9,
+        "observed_points": 960
+      },
+      {
+        "bucket": 2,
+        "mae": 156.26,
+        "observed_points": 5760
+      },
+      {
+        "bucket": 3,
+        "mae": 143.67,
+        "observed_points": 7680
+      },
+      {
+        "bucket": 4,
+        "mae": 135.91,
+        "observed_points": 14400
+      }
+    ],
+    "capture_p50": 0.6171,
+    "capture_quantile": 0.05,
+    "trade_rate": 1.0
+  },
+  "eval_bias": 48.35,
+  "test_bias": -16.85
+}

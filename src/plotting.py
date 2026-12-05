@@ -4,11 +4,27 @@ from __future__ import annotations
 from math import ceil
 from pathlib import Path
 
+import matplotlib.font_manager as _fm
 import matplotlib.pyplot as plt
 import pandas as pd
 
 from src import config as C
 from src.evaluate import EvaluateResult
+
+# 中文标签字体注册（缺省 DejaVu Sans 无 CJK 字形，标题会变豆腐块）。
+_FONT_CANDIDATES = (
+    "/usr/share/fonts/truetype/chinese/NotoSansSC-Regular.ttf",
+    "/usr/share/fonts/truetype/chinese/NotoSansSC-Bold.ttf",
+)
+for _font in _FONT_CANDIDATES:
+    try:
+        from pathlib import Path as _Path
+        if _Path(_font).exists():
+            _fm.fontManager.addfont(_font)
+    except Exception:  # noqa: BLE001 字体注册失败不阻塞绘图
+        pass
+plt.rcParams["font.sans-serif"] = ["Noto Sans SC", "DejaVu Sans"]
+plt.rcParams["axes.unicode_minus"] = False
 
 
 def plot_anchors(result: EvaluateResult, out_path: str) -> str:

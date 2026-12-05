@@ -131,7 +131,7 @@ class QuantileLGB:
         target = Path(path)
         target.parent.mkdir(parents=True, exist_ok=True)
         self.booster.save_model(str(target))
-        with target.open("rb") as f:
+        with target.open("r+b") as f:
             os.fsync(f.fileno())
         return str(target)
 

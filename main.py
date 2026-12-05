@@ -89,6 +89,18 @@ def _write_predictions_csv(
     return str(path)
 
 
+def _overall_mae_from_anchor_summary(anchor_summary: pd.DataFrame) -> float:
+    """整体 MAE（按可观测点加权），与实验室 _split_metrics_table 同口径：
+
+    overall = Σ(mae_p50 × observed_points) / Σ observed_points（逐锚点加权）。
+    与 docs/surgery-data/final_summary.json 的 overall_mae 直接可比（四方
+    对齐：report.json / final_summary.json / final_combo.csv / 报告文本）。
+    """
+    obs = anchor_summary["observed_points"].to_numpy()
+    mae = anchor_summary["mae_p50"].to_numpy()
+    return float(np.average(mae, weights=obs)) if obs.sum() else float("nan")
+
+
 def run(
     asof: pd.Timestamp,
     data_dir: str = str(C.DATA_DIR),
@@ -185,6 +197,8 @@ def run(
                 name: {
                     "anchor_count": metrics.anchor_count,
                     "independent_anchor_count": metrics.independent_anchor_count,
+                    "overall_mae": round(_overall_mae_from_anchor_summary(
+                        metrics.anchor_summary), 2),
                     "mae_by_horizon": metrics.mae_by_horizon.to_dict(orient="records"),
                     "quantile_calibration": metrics.quantile_calibration.to_dict(orient="records"),
                     "capture_p50": _capture_summary(metrics.capture_p50),

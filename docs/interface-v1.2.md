@@ -807,3 +807,64 @@ A 另确认：`ACTUALS_COLS` 8 列、`FCST_COLS` 6 列；历史可见最晚 = `a
 ### 8.6 一句口径（写进代码注释也行）
 
 > H-1 变的是**预测覆盖范围**（T+0 当日 96 点成为预测目标），不是**信息可见性**（训练/特征仍 `<= asof`）；H-2 变的是**输出不截断**（极值交给模型），不是**输入不清洗**（清洗层仍做统计异常点剔除）。本模拟环境考核要求「整体外推期间（T+0 至 T+30）的 MAE」「捕获极值」「曲线形态不严重失真」，两条修正直接对齐该口径。
+
+---
+
+## 9 未升版增量登记（M7 后处理层；本节不属于冻结范围）
+
+> **状态声明**：v1.2.3 冻结正文（§0–§8）一字未改。本节登记的是冻结之后、
+> 主控未裁决升版前的**未升版增量**：新增行为不触碰任何冻结项（签名、37 列、
+> 时间边界、purge、结算口径、H-2 裁剪断言均零改动），但冻结文档未覆盖它们；
+> 消费方若依赖「predictions == 模型原始输出」的旧语义，须知悉下述第 4 点。
+> **选型理由（二选一裁决）**：按 §5 程序升版 v1.2.4 需「四位版本常量统一升版 +
+> `ModelBundle.load()` 校验改判 + 共享 fixture/契约测试更新 + 三位实现者确认」，
+> 属契约级行为变更流程，不能由单方实施；而 M7 增量按 D-10 之精神（文档升版
+> 不改签名）属向后兼容附加物。故选择**显式登记为未升版增量**而非私下升版：
+> 冻结面保持 v1.2.3，增量的存在与边界在此如实声明。若主控批准，可将本节
+> 收编为正式 v1.2.4（把下表并入 §0.6、把第 2/3 点并入 §1.7/§4.6，四位版本
+> 常量随 §5 程序统一升版）。
+
+### 9.1 新增 `src/config.py` 常量（9 个，模块级新增，不改动任何既有常量）
+
+| 常量 | 值 | 语义 |
+|---|---|---|
+| `POSTPROCESS_DIR_SUFFIX` | `"_post"` | 气候态表存放于 `<model_dir>_post/` 兄弟目录，G-2 四文件 bundle 布局不受影响 |
+| `CLIMATOLOGY_COLUMNS` | `("month","slot","median","collapse_rate","n")` | 气候态表固定列 |
+| `SEASONAL_LAYER_ENABLED` | `True` | 季节嫁接层总开关 |
+| `SEASONAL_MIN_CELL_SAMPLES` | `20` | 格点收录最小样本数（不足不收录、不外推） |
+| `SEASONAL_COLLAPSE_RATE_THRESHOLD` | `0.5` | 格点坍塌(RT<0)占比门槛 |
+| `SEASONAL_BLEND_S` | `1.0` | 嫁接强度 s：`p50' = (1-s)*p50 + s*格点中位数` |
+| `SEASONAL_MIN_HORIZON_STEPS` | `97` | 嫁接仅作用于 h≥97（T+0 不触碰） |
+| `PEAK_VALLEY_BLEND_W` | `0.15` | 峰掺 P90 / 谷掺 P10 的混合权重（0=层关闭） |
+| `PEAK_VALLEY_BLEND_WIDTH_STEPS` | `16` | 峰/谷选窗滑动均值窗宽（步） |
+
+参数来源与选点协议（R1-R3，仅 Eval；Test 仅终验）见 `docs/mae-surgery-report.md` §三/§4.2，
+与 `scripts/mae_surgery_lab.py::select_blend_config` 为同一条规则。
+
+### 9.2 新增模块 `src/postprocess.py`
+
+职责：`build_climatology_table` / `save_climatology` / `load_climatology` /
+`apply_seasonal_layer` / `apply_peak_valley_blend`。依赖只允许 `src.config`，
+不被 `src/features.py`、`src/model.py` 等冻结模块反向依赖；两层只改 P50、
+显式拷贝防 to_numpy 视图写穿、保序 p10≤p50≤p90、不读真值、不读未来信息。
+
+### 9.3 `main.py` 编排插入点（对 §4.6 十步编排的增量）
+
+在 §4.6 第 7 步（逐锚点 `forecast`）与第 8 步（`evaluate`）之间，对每个锚点的
+`pred` 依次应用：① 季节嫁接层（读 `train()` 落盘的气候态表）；② 分位混合层。
+§4.6 其余步骤、`forecast_meta` 累积语义、G-3 keyword-only 传参零改动。
+
+### 9.4 语义关系（消费方须知）
+
+- `forecast()` 返回值与 `ForecastMeta` 仍是**模型原始口径**（未后处理）；
+  `report.json` 的 `forecast_meta` 节亦然。
+- `predictions`（传入 `evaluate`）、`report.json` 的评估数字、
+  `predictions_truth.csv` 均为**后处理后口径**。
+- `report.json` 新增 `postprocess` 节（两层开关、参数、逐锚点 altered_points/cells_used）
+  与 `by_split[*].overall_mae` 字段（逐锚点按可观测点加权，与实验室同口径）。
+
+### 9.5 关闭与回滚
+
+`SEASONAL_LAYER_ENABLED = False` 关闭季节层；`PEAK_VALLEY_BLEND_W = 0` 关闭混合层；
+两者全关后管线行为与冻结版 v1.2.3 完全一致。删除 `<model_dir>_post/` 不影响
+`ModelBundle.load()`（bundle 四文件布局独立）。

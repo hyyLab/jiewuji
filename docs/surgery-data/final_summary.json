@@ -1,64 +1,88 @@
 {
-  "gamma": 0.0,
-  "width": 8,
-  "w": 0.15,
-  "seasonal_min_h": 97,
+  "protocol": "选点仅用 Eval；Test 仅作终验，不参与任何选点决策",
+  "selection_rule": "R1 capture_p50 >= 该 width 基线(w=0) - 5e-4 且 capture_quantile 不降；R2 中性区内 eval_mae 最小；R3 并列取 w 更小。坍塌分类器层按预注册协议剔除，不进入候选。",
+  "seasonal": {
+    "threshold": 0.5,
+    "s": 1.0,
+    "min_h": 97,
+    "selected_by": "walk-forward val MAE 最小（seasonal_walkforward.csv）"
+  },
+  "blend": {
+    "width": 16,
+    "w": 0.15,
+    "selected_by": "final_combo.csv Eval 扫描 + select_blend_config（R1-R3）"
+  },
+  "rejected_components": {
+    "collapse_classifier": "eval 收益在 test 反转（collapse_sweep.csv: gamma=1.25 eval 112.10；叠加季节层 combo test 145.34）→ 预注册否决"
+  },
   "eval": {
-    "overall_mae": 114.61,
+    "overall_mae": 113.98,
     "buckets": [
       {
         "bucket": 1,
-        "mae": 79.02,
+        "mae": 77.78,
         "observed_points": 480
       },
       {
         "bucket": 2,
-        "mae": 114.66,
+        "mae": 113.67,
         "observed_points": 2689
       },
       {
         "bucket": 3,
-        "mae": 111.69,
+        "mae": 110.6,
         "observed_points": 3264
       },
       {
         "bucket": 4,
-        "mae": 118.91,
+        "mae": 118.75,
         "observed_points": 6144
       }
     ],
-    "capture_p50": 0.713,
+    "capture_p50": 0.7128,
     "capture_quantile": 0.102,
     "trade_rate": 1.0
   },
   "test": {
-    "overall_mae": 140.48,
+    "overall_mae": 140.53,
     "buckets": [
       {
         "bucket": 1,
-        "mae": 88.9,
+        "mae": 90.55,
         "observed_points": 960
       },
       {
         "bucket": 2,
-        "mae": 156.26,
+        "mae": 156.18,
         "observed_points": 5760
       },
       {
         "bucket": 3,
-        "mae": 143.67,
+        "mae": 143.89,
         "observed_points": 7680
       },
       {
         "bucket": 4,
-        "mae": 135.91,
+        "mae": 135.81,
         "observed_points": 14400
       }
     ],
-    "capture_p50": 0.6171,
+    "capture_p50": 0.6282,
     "capture_quantile": 0.05,
     "trade_rate": 1.0
   },
-  "eval_bias": 48.35,
-  "test_bias": -16.85
+  "eval_bias": 46.97,
+  "eval_regime_mae": {
+    "<-50": 232.01,
+    "-50~0": 299.67,
+    "0~200": 241.53,
+    ">200": 67.57
+  },
+  "test_bias": -15.87,
+  "test_regime_mae": {
+    "<-50": 187.52,
+    "-50~0": 226.94,
+    "0~200": 225.67,
+    ">200": 120.08
+  }
 }

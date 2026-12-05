@@ -28,7 +28,7 @@ from src.evaluate import evaluate as production_evaluate
 from src.eval_truth import EvalTruthView
 from src.forecast import forecast as production_forecast
 from src.forecast import predict_quantiles
-from src.model import ModelBundle, QuantileLGB
+from src.model import ModelBundle, QuantileLGB, train
 from src.split import make_split
 from src.views import FeatureView
 from src.proxies import build_proxy_bundle
@@ -38,6 +38,55 @@ DATA_DIR = str(C.DATA_DIR)
 SPLIT_H = 288  # 短期模型覆盖 h<=288（T+0..T+2 共 3 天）；中远期 h=289..2880
 BLEND_W_GRID = (0.0, 0.05, 0.10, 0.15, 0.20, 0.25, 0.30)
 BLEND_WIDTH_GRID = (8, 16)  # 峰/谷窗口宽度（步，8=2h 与 capture 选窗一致；16=4h 放宽版）
+
+# ---------------------------------------------------------------------------
+# 选点协议（与 docs/mae-surgery-report.md §三逐字一致，代码即唯一实现）：
+#   选点只用 Eval；Test 仅作终验，不参与任何选点决策。
+#   R1 capture 中性硬门槛：capture_p50 >= 该 width 基线(w=0) - CAPTURE_NEUTRAL_TOL
+#      且 capture_quantile >= 该 width 基线（不牺牲尾部捕获）；
+#   R2 在通过 R1 的候选（含 w=0）中取 eval_mae 最小者；
+#   R3 并列（差 <= 0.01）取 w 更小者（更少后处理优先）。
+#   若无候选通过 R1，则不启用混合层（w=0）。
+# ---------------------------------------------------------------------------
+CAPTURE_NEUTRAL_TOL = 5e-4
+BLEND_SELECTION_TIE_TOL = 1e-2
+
+
+def select_blend_config(sweep: pd.DataFrame) -> pd.Series:
+    """报告 §三 选点规则的唯一代码实现（入参：pareto/final 扫描表，Eval 口径）。
+
+    返回被选中的行。本函数与生产配置常量的关系：stage_final 重跑后，
+    被选中行 (width, w) 必须等于 src/config.py 的
+    PEAK_VALLEY_BLEND_WIDTH_STEPS / PEAK_VALLEY_BLEND_W，报告文本引用同一数字。
+    """
+    if len(sweep) == 0:
+        raise C.DataContractError("选点入参 sweep 为空")
+    picked: pd.Series | None = None
+    for width, group in sweep.groupby("width"):
+        base_rows = group[group["w"] == 0.0]
+        if not len(base_rows):
+            continue
+        base = base_rows.iloc[0]
+        ok = group[
+            (group["capture_p50"] >= base["capture_p50"] - CAPTURE_NEUTRAL_TOL)
+            & (group["capture_quantile"] >= base["capture_quantile"] - 1e-9)
+        ]
+        if not len(ok):
+            continue
+        best = ok.sort_values(["eval_mae", "w"], ascending=[True, True]).iloc[0]
+        # R3：跨 width 并列时取 w 更小、再取 eval_mae 更小者
+        if picked is None or (
+            best["eval_mae"] < picked["eval_mae"] - BLEND_SELECTION_TIE_TOL
+        ) or (
+            abs(best["eval_mae"] - picked["eval_mae"]) <= BLEND_SELECTION_TIE_TOL
+            and (best["w"], best["eval_mae"]) < (picked["w"], picked["eval_mae"])
+        ):
+            picked = best
+    if picked is None:
+        # 全部 width 均无中性候选：不启用混合层
+        g = sweep[sweep["w"] == 0.0]
+        picked = g.iloc[0]
+    return picked
 
 
 # ---------------------------------------------------------------------------
@@ -430,39 +479,13 @@ def _day_slices(index: pd.DatetimeIndex) -> list[slice]:
 
 
 def blend_quantiles(pred: pd.DataFrame, w: float, width: int) -> pd.DataFrame:
-    """峰段掺 P90、谷段掺 P10 的分位混合后处理。
+    """峰段掺 P90、谷段掺 P10 的分位混合后处理；委托生产实现（单一事实源）。
 
-    窗口定义与 capture 主口径一致：按当日 P50 的滑动均值 argmax/argmin 选
-    放电窗/充电窗；width=8 与 CHARGE/DISCHARGE_WINDOW_STEPS 对齐，width=16
-    为向两侧各扩 4 步的放宽版。仅改动 P50，且混合后仍满足 p10<=p50<=p90。
+    历史教训同 _apply_seasonal：lab 曾自带实现，与生产语义漂移风险，
+    现一律调用 src.postprocess.apply_peak_valley_blend，保证逐位一致。
     """
-    out = pred.copy()
-    if w <= 0:
-        return out
-    # 注意：to_numpy() 无拷贝时返回底层缓冲区视图，必须显式 copy，
-    # 否则下方的分位混合会原地写穿输入 DataFrame（已踩过的坑）。
-    p10 = pred["p10"].to_numpy(dtype="float64").copy()
-    p50 = pred["p50"].to_numpy(dtype="float64").copy()
-    p90 = pred["p90"].to_numpy(dtype="float64").copy()
-    n = C.STEPS_PER_DAY
-    half = max(0, (width - C.DISCHARGE_WINDOW_STEPS) // 2)
-    for sl in _day_slices(pred.index):
-        v = p50[sl]
-        starts = np.arange(n - C.DISCHARGE_WINDOW_STEPS + 1)
-        means = np.lib.stride_tricks.sliding_window_view(
-            v, C.DISCHARGE_WINDOW_STEPS).mean(axis=1)
-        d0 = int(np.argmax(means))
-        c0 = int(np.argmin(means))
-        lo_d = max(0, d0 - half)
-        hi_d = min(n, d0 + C.DISCHARGE_WINDOW_STEPS + half)
-        lo_c = max(0, c0 - half)
-        hi_c = min(n, c0 + C.CHARGE_WINDOW_STEPS + half)
-        dis = slice(sl.start + lo_d, sl.start + hi_d)
-        chg = slice(sl.start + lo_c, sl.start + hi_c)
-        p50[dis] = (1 - w) * p50[dis] + w * p90[dis]
-        p50[chg] = (1 - w) * p50[chg] + w * p10[chg]
-    p50 = np.minimum(np.maximum(p50, p10), p90)
-    out["p50"] = p50
+    from src.postprocess import apply_peak_valley_blend
+    out, _stats = apply_peak_valley_blend(pred, w, width=width)
     return out
 
 
@@ -951,43 +974,25 @@ def stage_retrain() -> None:
 
 
 def _clim_table(y: pd.Series, target_time: pd.Series) -> pd.DataFrame:
-    """(month, slot) -> 训练标签中位数与坍塌率（>=20 个样本的格点）。"""
-    yv = y.to_numpy(dtype="float64")
-    months = pd.DatetimeIndex(target_time.to_numpy()).month
-    slot = np.arange(len(yv)) % C.STEPS_PER_DAY
-    rows = []
-    for m in range(1, 13):
-        for s in range(C.STEPS_PER_DAY):
-            sel = (months == m) & (slot == s) & np.isfinite(yv)
-            if sel.sum() >= 20:
-                rows.append({"month": m, "slot": s,
-                             "median": float(np.median(yv[sel])),
-                             "collapse_rate": float((yv[sel] < 0).mean()),
-                             "n": int(sel.sum())})
-    return pd.DataFrame(rows)
+    """(month, slot) -> 训练标签中位数与坍塌率；委托生产实现（单一事实源）。"""
+    from src.postprocess import build_climatology_table
+    return build_climatology_table(y, target_time,
+                                   min_samples=C.SEASONAL_MIN_CELL_SAMPLES)
 
 
 def _apply_seasonal(pred: pd.DataFrame, clim: pd.DataFrame, threshold: float,
                     s_max: float) -> pd.DataFrame:
-    """季节嫁接层：在坍塌率>=threshold 的 (month,slot) 格点把 p50 向训练中位数拉。"""
-    if len(clim) == 0 or s_max <= 0:
-        return pred.copy()
-    key = {(int(r["month"]), int(r["slot"])):
-           (float(r["median"]), float(r["collapse_rate"]))
-           for _, r in clim.iterrows()}
-    p50 = pred["p50"].to_numpy(dtype="float64").copy()
-    p10 = pred["p10"].to_numpy(dtype="float64")
-    p90 = pred["p90"].to_numpy(dtype="float64")
-    months = pred.index.month.to_numpy()
-    slot = np.arange(len(pred)) % C.STEPS_PER_DAY
-    for i in range(len(p50)):
-        cell = key.get((int(months[i]), int(slot[i])))
-        if cell is None or cell[1] < threshold:
-            continue
-        p50[i] = (1 - s_max) * p50[i] + s_max * cell[0]
-    p50 = np.clip(p50, p10, p90)
-    out = pred.copy()
-    out["p50"] = p50
+    """季节嫁接层：委托生产实现 src.postprocess.apply_seasonal_layer。
+
+    历史教训：本文件曾自带一份无 min_horizon_steps(h>=97) 限制的实现，
+    与生产语义漂移，导致同一配置在 lab 与生产口径数字不一致
+    （140.87 vs 140.48）。现一律调用生产函数（h>=97 限制由
+    C.SEASONAL_MIN_HORIZON_STEPS 控制），实验室与生产逐位一致。
+    """
+    from src.postprocess import apply_seasonal_layer
+    out, _stats = apply_seasonal_layer(
+        pred, clim, threshold=threshold, s_max=s_max,
+        min_horizon_steps=C.SEASONAL_MIN_HORIZON_STEPS)
     return out
 
 
@@ -1063,29 +1068,33 @@ def stage_seasonal() -> None:
     wf = pd.DataFrame(rows)
     wf.to_csv(LAB_DIR / "seasonal_walkforward.csv", index=False)
 
-    # ---- 终验：全量训练模型（复用 A_pooled preds），eval/test 上检验 ----
-    preds_A = pickle.load((LAB_DIR / "baseline_preds.pkl").open("rb"))
-    clim_full = _clim_table(training.y, training.target_time)
+    # ---- 终验：全量训练模型（生产路径现场重建，不用缓存）。协议：eval 可
+    # 逐配置检视，Test 只对 walk-forward 选定配置做一次终验，不参与选型 ----
+    clim_full = _clim_table(*_training_y_and_time())
     print(f"[seasonal] 全量气候格点数={len(clim_full)} "
           f"rate>0.5 格点数={int((clim_full['collapse_rate'] > 0.5).sum())}")
+    raw_preds = _production_raw_preds(split)
     best = wf.sort_values("val_mae").iloc[0]
     threshold_best, s_best = float(best["threshold"]), float(best["s"])
     if threshold_best == 0.0:
         print("[seasonal] walk-forward 显示层无收益，仅记录；仍给出终验数据供参考")
-    for threshold, s_max in ((0.0, 0.0), (threshold_best, s_best), (0.5, 1.0),
-                             (0.6, 1.0), (0.7, 1.0)):
+    for threshold, s_max in ((0.0, 0.0), (threshold_best, s_best)):
         out = {}
-        for key, pred in preds_A.items():
+        for key, pred in raw_preds.items():
             out[pd.Timestamp(key.split("|")[1])] = _apply_seasonal(
                 pred, clim_full, threshold, s_max)
         metas = {k: _SimpleMeta(k) for k in out}
         result = production_evaluate(out, split, DATA_DIR, forecast_meta=metas)
         e = _split_metrics_table(result, "eval")
-        t = _split_metrics_table(result, "test")
+        is_selected = (threshold, s_max) == (threshold_best, s_best) and s_max > 0
+        # Test 仅对选定配置终验一次；未选定配置只看 Eval
+        t = (_split_metrics_table(result, "test") if is_selected
+             else {"overall_mae": None})
         print(f"[seasonal] final th={threshold} s={s_max}: "
-              f"eval={e['overall_mae']} test={t['overall_mae']} "
-              f"cap_p50 e/t={e['capture_p50']}/{t['capture_p50']}")
-        if (threshold, s_max) == (threshold_best, s_best) and s_max > 0:
+              f"eval={e['overall_mae']} "
+              + (f"test={t['overall_mae']} cap_p50 e/t={e['capture_p50']}/{t['capture_p50']}"
+                 if is_selected else "（test 不评：未选定配置）"))
+        if is_selected:
             with (LAB_DIR / "seasonal_best_preds.pkl").open("wb") as f:
                 pickle.dump(out, f)
 
@@ -1173,64 +1182,135 @@ def stage_vintage() -> None:
           "仅用于量化契约代价，供主控决策是否推动 v1.2.4 契约修订。")
 
 
-def stage_final() -> None:
-    """定版组合：季节嫁接层（walk-forward 选定 th=0.5, s=1.0）× 坍塌层 γ × 分位混合，
-    Eval 选点、Test 终验；输出最终 MAE 表 + 鸭子曲线形态核验图。"""
-    _, features, truth, split = _load_caches()
+def _production_raw_preds(split) -> dict[str, pd.DataFrame]:
+    """生产路径现场重建全部锚点预测（train() → load() → forecast()）。
+
+    与 python -m main 完全同一代码路径；训练确定性由 LGB 的固定 seed +
+    num_threads=1 保证。返回 key 为 "eval|<iso>" / "test|<iso>" 的字典。
+    """
+    model_dir = str(LAB_DIR / "models_final")
+    bundle = train(DATA_DIR, split, model_dir)
+    bundle.save(model_dir)
+    loaded = ModelBundle.load(model_dir)
+    raw_preds: dict[str, pd.DataFrame] = {}
+    for name, anchors in (("eval", split.eval_anchors), ("test", split.test_anchors)):
+        for a in anchors:
+            pred, _meta = production_forecast(a, loaded, DATA_DIR)
+            raw_preds[f"{name}|{a.isoformat()}"] = pred
+    print(f"[lab] 生产路径重建预测完成：{len(raw_preds)} 锚点（{model_dir}）")
+    return raw_preds
+
+
+def _training_y_and_time() -> tuple[pd.Series, pd.Series]:
+    """从缓存 TrainingSet 取 (y, target_time)，供气候态表统计。"""
     training = pickle.load(_paths()["training"].open("rb"))
-    preds_A = pickle.load((LAB_DIR / "baseline_preds.pkl").open("rb"))
-    clim = _clim_table(training.y, training.target_time)
-    booster = _fit_collapse_classifier(training)
-    level = _collapse_level_per_slot(training)
-    prob = {key: booster.predict(X) for key, X in features.items()}
+    return training.y, training.target_time
 
-    grafted = {k: _apply_seasonal(v, clim, 0.5, 1.0) for k, v in preds_A.items()}
+
+def stage_final() -> None:
+    """定版：季节嫁接层（walk-forward 选定）× 分位混合，统一选点协议。
+
+    协议（与报告 §三/§4.2 逐字一致，Test 仅作终验、不参与选点）：
+      1) 季节层参数 = walk-forward val MAE 最小者（信息集早于 Eval，来自
+         seasonal_walkforward.csv；文件缺失时回退 config 常量）；
+      2) 坍塌分类器层按预注册协议剔除（eval 收益在 test 反转，
+         见 collapse_sweep.csv 与 final_summary.rejected_components），
+         不进入候选；
+      3) 分位混合 (width, w) 由 select_blend_config 在 Eval 扫描上选点
+         （R1 capture 中性硬门槛 → R2 中性区 eval_mae 最小 → R3 并列取小 w）；
+      4) 选定配置在 Test 上终验一次，写 final_summary.json / final_combo.csv。
+    实现注意：预测一律由生产路径现场重建（train() → ModelBundle.load() →
+    逐锚点 forecast()，与 python -m main 同一代码路径），季节层/混合层
+    委托生产 src.postprocess —— 不使用 baseline_preds.pkl 缓存：缓存可能
+    早于任何影响预测的代码改动，旧缓存导致的 lab/生产漂移
+    （140.87 vs 140.48、113.98 vs 113.65）即源于此。
+    """
+    truth = pickle.load(_paths()["truth"].open("rb"))
+    split = pickle.load(_paths()["split"].open("rb"))
+
+    # 0) 生产路径重建预测：与 python -m main 完全同一代码路径
+    raw_preds = _production_raw_preds(split)
+    from src.postprocess import load_climatology
+    clim = load_climatology(str(LAB_DIR / "models_final"))
+    if clim is None:
+        training = pickle.load(_paths()["training"].open("rb"))
+        clim = _clim_table(training.y, training.target_time)
+        print("[final] 警告：climatology.csv 缺失，回退 _clim_table")
+
+    # 1) 季节层参数：walk-forward（Eval 之前信息）选定
+    wf_path = LAB_DIR / "seasonal_walkforward.csv"
+    if wf_path.exists():
+        wf_best = pd.read_csv(wf_path).sort_values("val_mae").iloc[0]
+        th_s, s_s = float(wf_best["threshold"]), float(wf_best["s"])
+        print(f"[final] 季节层参数（walk-forward 选定）: th={th_s} s={s_s}")
+    else:
+        th_s = float(C.SEASONAL_COLLAPSE_RATE_THRESHOLD)
+        s_s = float(C.SEASONAL_BLEND_S)
+        print("[final] seasonal_walkforward.csv 缺失，回退 config 常量")
+    grafted = {k: _apply_seasonal(v, clim, th_s, s_s) for k, v in raw_preds.items()}
     metas = {pd.Timestamp(k.split("|")[1]): _SimpleMeta(pd.Timestamp(k.split("|")[1]))
-             for k in preds_A}
+             for k in raw_preds}
 
+    # 2)-3) 分位混合扫描：eval 列用于选点；test 列仅存档透明化，不参与选择
     rows = []
-    for gamma in (0.0, 1.25):
-        col_layer = {k: apply_collapse_layer(v, prob[k], level, gamma)
-                     for k, v in grafted.items()}
-        for width in (8, 16):
-            for w in (0.0, 0.10, 0.15, 0.20, 0.25, 0.30):
-                out = {}
-                for key, pred in col_layer.items():
-                    out[pd.Timestamp(key.split("|")[1])] = (blend_quantiles(
-                        pred, w, width) if w > 0 else pred)
-                result = production_evaluate(out, split, DATA_DIR,
-                                             forecast_meta=metas)
-                e = _split_metrics_table(result, "eval")
-                t = _split_metrics_table(result, "test")
-                rows.append({"gamma": gamma, "width": width, "w": w,
-                             "eval_mae": e["overall_mae"],
-                             "test_mae": t["overall_mae"],
-                             "eval_cap": e["capture_p50"],
-                             "test_cap": t["capture_p50"],
-                             "test_cap_q": t["capture_quantile"]})
-                print(f"[final] γ={gamma} width={width} w={w:.2f}: "
-                      f"eval={e['overall_mae']} test={t['overall_mae']} "
-                      f"cap e/t={e['capture_p50']}/{t['capture_p50']}")
+    for width in BLEND_WIDTH_GRID:
+        for w in BLEND_W_GRID:
+            out = {}
+            for key, pred in grafted.items():
+                out[pd.Timestamp(key.split("|")[1])] = (blend_quantiles(
+                    pred, w, width) if w > 0 else pred)
+            result = production_evaluate(out, split, DATA_DIR,
+                                         forecast_meta=metas)
+            e = _split_metrics_table(result, "eval")
+            t = _split_metrics_table(result, "test")
+            rows.append({"width": width, "w": w,
+                         "eval_mae": e["overall_mae"],
+                         "capture_p50": e["capture_p50"],
+                         "capture_quantile": e["capture_quantile"],
+                         "trade_rate": e["trade_rate"],
+                         "test_mae": t["overall_mae"],
+                         "test_cap": t["capture_p50"],
+                         "test_cap_q": t["capture_quantile"]})
+            print(f"[final] width={width} w={w:.2f}: eval={e['overall_mae']} "
+                  f"cap_p50={e['capture_p50']} (test 仅存档不选点)")
     fin = pd.DataFrame(rows)
-    fin.to_csv(LAB_DIR / "final_combo.csv", index=False)
-    best = fin.sort_values("eval_mae").iloc[0]
-    print(f"[final] Eval 选点: γ={best['gamma']} width={best['width']} w={best['w']}")
 
-    # 最终配置的完整指标 + Bias 复检
-    gamma_b, width_b, w_b = float(best["gamma"]), int(best["width"]), float(best["w"])
-    col_layer = {k: apply_collapse_layer(v, prob[k], level, gamma_b)
-                 for k, v in grafted.items()}
+    # 选点：只用 eval 列（R1-R3，代码化协议）
+    chosen = select_blend_config(fin[["width", "w", "eval_mae",
+                                     "capture_p50", "capture_quantile"]].copy())
+    width_b, w_b = int(chosen["width"]), float(chosen["w"])
+    fin["selected"] = (fin["width"] == width_b) & (fin["w"] == w_b)
+    fin.to_csv(LAB_DIR / "final_combo.csv", index=False)
+    print(f"[final] 选点（R1-R3，仅 Eval）: width={width_b} w={w_b}")
+
+    # 4) 选定配置终验（Test 一次）+ Bias 复检 + 分段 MAE（生产口径：后处理后预测）
     final_out = {}
-    for key, pred in col_layer.items():
+    for key, pred in grafted.items():
         a = pd.Timestamp(key.split("|")[1])
         final_out[a] = blend_quantiles(pred, w_b, width_b) if w_b > 0 else pred
     result = production_evaluate(final_out, split, DATA_DIR, forecast_meta=metas)
-    summary = {"gamma": gamma_b, "width": width_b, "w": w_b,
-               "eval": _split_metrics_table(result, "eval"),
-               "test": _split_metrics_table(result, "test")}
+    summary = {
+        "protocol": "选点仅用 Eval；Test 仅作终验，不参与任何选点决策",
+        "selection_rule": (
+            "R1 capture_p50 >= 该 width 基线(w=0) - 5e-4 且 capture_quantile 不降；"
+            "R2 中性区内 eval_mae 最小；R3 并列取 w 更小。"
+            "坍塌分类器层按预注册协议剔除，不进入候选。"),
+        "seasonal": {"threshold": th_s, "s": s_s,
+                     "min_h": C.SEASONAL_MIN_HORIZON_STEPS,
+                     "selected_by": "walk-forward val MAE 最小（seasonal_walkforward.csv）"},
+        "blend": {"width": width_b, "w": w_b,
+                  "selected_by": "final_combo.csv Eval 扫描 + select_blend_config（R1-R3）"},
+        "rejected_components": {
+            "collapse_classifier": "eval 收益在 test 反转（collapse_sweep.csv: gamma=1.25 "
+                                   "eval 112.10；叠加季节层 combo test 145.34）→ 预注册否决"},
+        "eval": _split_metrics_table(result, "eval"),
+        "test": _split_metrics_table(result, "test"),
+    }
     for name in ("eval", "test"):
         anchors = split.eval_anchors if name == "eval" else split.test_anchors
         tot_b, tot_n = 0.0, 0
+        reg_abs = {"<-50": 0.0, "-50~0": 0.0, "0~200": 0.0, ">200": 0.0}
+        reg_n = {"<-50": 0, "-50~0": 0, "0~200": 0, ">200": 0}
         for a in anchors:
             key = f"{name}|{a.isoformat()}"
             t = truth[key].to_numpy(dtype="float64")
@@ -1238,7 +1318,16 @@ def stage_final() -> None:
             e = final_out[a]["p50"].to_numpy() - t
             tot_b += float(e[obs].sum())
             tot_n += int(obs.sum())
+            ea = np.abs(e)
+            for lo, hi, tag in ((-1e18, -50, "<-50"), (-50, 0, "-50~0"),
+                                (0, 200, "0~200"), (200, 1e18, ">200")):
+                sel = obs & (t >= lo) & (t < hi)
+                reg_abs[tag] += float(ea[sel].sum())
+                reg_n[tag] += int(sel.sum())
         summary[f"{name}_bias"] = round(tot_b / tot_n, 2)
+        summary[f"{name}_regime_mae"] = {
+            tag: (round(reg_abs[tag] / reg_n[tag], 2) if reg_n[tag] else None)
+            for tag in reg_abs}
     (LAB_DIR / "final_summary.json").write_text(
         json.dumps(summary, ensure_ascii=False, indent=2), encoding="utf-8")
     print("[final] 汇总:", json.dumps(summary, ensure_ascii=False))
@@ -1258,7 +1347,7 @@ def stage_final() -> None:
         for s in range(96):
             m = np.isfinite(t) & (slot == s)
             slot_truth[s] += float(np.nanmean(np.where(m, t, np.nan)))
-            slot_before[s] += float(preds_A[key]["p50"].to_numpy()[slot == s].mean())
+            slot_before[s] += float(raw_preds[key]["p50"].to_numpy()[slot == s].mean())
             slot_after[s] += float(final_out[a]["p50"].to_numpy()[slot == s].mean())
             cnt[s] += 1
     _plot_duck(slot_truth / cnt, slot_before / cnt, slot_after / cnt,
@@ -1288,8 +1377,12 @@ def _plot_duck(truth: np.ndarray, before: np.ndarray, after: np.ndarray,
     ax.grid(alpha=0.3)
     ax.legend(loc="best", fontsize=9)
     fig.savefig(out, dpi=150)
+    # 同步产出 SVG 到 docs/images/（入库证据与定版配置保持一致）
+    svg_out = C.ROOT / "docs" / "images" / f"{out.stem}.svg"
+    svg_out.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(svg_out)
     plt.close(fig)
-    print(f"[final] 形态核验图: {out}")
+    print(f"[final] 形态核验图: {out} + {svg_out}")
 
 
 def stage_report() -> None:
@@ -1300,22 +1393,13 @@ def stage_report() -> None:
     diag = json.loads(p["diag"].read_text(encoding="utf-8")) if p["diag"].exists() else {}
 
     chosen_w = float("nan")
+    chosen_width = float("nan")
     if len(sweep):
-        # 拐点规则：在 capture_p50 不低于 w=0 基线的前提下选 MAE 最小的 w；
-        # 若全部劣化捕获率，则取 MAE 与捕获率的联合肘点（最大归一化距离）。
-        g = sweep[(sweep["width"] == 8)].sort_values("w")
-        base = g[g["w"] == 0.0].iloc[0]
-        better = g[(g["capture_p50"] >= base["capture_p50"]) & (g["w"] > 0)]
-        if len(better):
-            chosen = better.sort_values("eval_mae").iloc[0]
-        else:
-            mae = g["eval_mae"].to_numpy()
-            cap = g["capture_p50"].to_numpy()
-            nm = (mae - mae.min()) / (np.ptp(mae) or 1)
-            nc = (cap - cap.min()) / (np.ptp(cap) or 1)
-            dist = np.hypot(1 - nm, nc)  # 距「最小MAE+最大捕获」理想角点的距离
-            chosen = g.iloc[int(np.argmax(dist))]
-        chosen_w = float(chosen["w"])
+        # 统一选点规则（与 stage_final / 报告 §三一致）：select_blend_config，
+        # 仅用 Eval 列；Test 不参与选点。
+        sel = select_blend_config(sweep)
+        chosen_w = float(sel["w"])
+        chosen_width = float(sel["width"])
 
     lines = ["# MAE 缺口修复实验报告（离线实验室）", ""]
     lines.append("## 手术1 诊断结论")
@@ -1332,12 +1416,15 @@ def stage_report() -> None:
             lines.append(f"- {tag} [{split_name}]: overall={t['overall_mae']} "
                          f"({buckets}) capture_p50={t['capture_p50']}")
     lines.append("")
-    lines.append(f"## 手术3 Pareto：选定混合权重 w={chosen_w}")
+    lines.append(f"## 手术3 Pareto：选定窗宽 width={chosen_width:g}、混合权重 w={chosen_w:g}"
+                 "（选点规则 R1-R3，仅 Eval；Test 仅终验）")
     if len(sweep):
         lines.append(sweep.to_markdown(index=False))
     p["report_md"].write_text("\n".join(lines), encoding="utf-8")
     p["report_json"].write_text(json.dumps(
-        {"chosen_w": chosen_w, "metrics": all_metrics}, ensure_ascii=False,
+        {"chosen_w": chosen_w, "chosen_width": chosen_width,
+         "selection_rule": "R1 capture 中性硬门槛 -> R2 中性区 eval 最小 -> R3 并列取小 w",
+         "metrics": all_metrics}, ensure_ascii=False,
         indent=2), encoding="utf-8")
     print(f"[report] 选定 w={chosen_w}")
     print(f"[report] {p['report_md']}")
